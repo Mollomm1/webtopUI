@@ -1,0 +1,31 @@
+# Optional local hooks: pip install pre-commit && pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(web/src/api/schema\.d\.ts|internal/policy/testdata/)
+      - id: end-of-file-fixer
+        exclude: ^(web/src/api/schema\.d\.ts|internal/policy/testdata/)
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: detect-private-key
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: gofmt -l -w
+        language: system
+        types: [go]
+      - id: go-vet
+        name: go vet
+        entry: make lint
+        language: system
+        files: \.go$
+        pass_filenames: false
+      - id: web-lint
+        name: web typecheck and lint
+        entry: bash -c 'cd web && npm run typecheck && npm run lint'
+        language: system
+        files: ^web/
+        pass_filenames: false

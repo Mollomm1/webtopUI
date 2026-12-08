@@ -1,0 +1,1056 @@
+{
+ "version": 1,
+ "source": "Built-in registry: linuxserver/webtop flavors and LinuxServer images built on baseimage-selkies (checked 2026-12-08).",
+ "entries": [
+  {
+   "id": "webtop-ubuntu-xfce",
+   "name": "Ubuntu XFCE",
+   "description": "Ubuntu desktop with XFCE, a lightweight, classic desktop.",
+   "image": "lscr.io/linuxserver/webtop:ubuntu-xfce",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-ubuntu-kde",
+   "name": "Ubuntu KDE Plasma",
+   "description": "Ubuntu desktop with KDE Plasma, a full-featured modern desktop.",
+   "image": "lscr.io/linuxserver/webtop:ubuntu-kde",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-ubuntu-mate",
+   "name": "Ubuntu MATE",
+   "description": "Ubuntu desktop with MATE, a traditional GNOME 2-style desktop.",
+   "image": "lscr.io/linuxserver/webtop:ubuntu-mate",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-ubuntu-lxqt",
+   "name": "Ubuntu LXQt",
+   "description": "Ubuntu desktop with LXQt, a lightweight Qt desktop.",
+   "image": "lscr.io/linuxserver/webtop:ubuntu-lxqt",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-ubuntu-i3",
+   "name": "Ubuntu i3",
+   "description": "Ubuntu desktop with i3, a keyboard-driven tiling window manager.",
+   "image": "lscr.io/linuxserver/webtop:ubuntu-i3",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-debian-xfce",
+   "name": "Debian XFCE",
+   "description": "Debian desktop with XFCE, a lightweight, classic desktop.",
+   "image": "lscr.io/linuxserver/webtop:debian-xfce",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-debian-kde",
+   "name": "Debian KDE Plasma",
+   "description": "Debian desktop with KDE Plasma, a full-featured modern desktop.",
+   "image": "lscr.io/linuxserver/webtop:debian-kde",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-debian-mate",
+   "name": "Debian MATE",
+   "description": "Debian desktop with MATE, a traditional GNOME 2-style desktop.",
+   "image": "lscr.io/linuxserver/webtop:debian-mate",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-debian-i3",
+   "name": "Debian i3",
+   "description": "Debian desktop with i3, a keyboard-driven tiling window manager.",
+   "image": "lscr.io/linuxserver/webtop:debian-i3",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-fedora-xfce",
+   "name": "Fedora XFCE",
+   "description": "Fedora desktop with XFCE, a lightweight, classic desktop.",
+   "image": "lscr.io/linuxserver/webtop:fedora-xfce",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-fedora-kde",
+   "name": "Fedora KDE Plasma",
+   "description": "Fedora desktop with KDE Plasma, a full-featured modern desktop.",
+   "image": "lscr.io/linuxserver/webtop:fedora-kde",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-fedora-mate",
+   "name": "Fedora MATE",
+   "description": "Fedora desktop with MATE, a traditional GNOME 2-style desktop.",
+   "image": "lscr.io/linuxserver/webtop:fedora-mate",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-fedora-i3",
+   "name": "Fedora i3",
+   "description": "Fedora desktop with i3, a keyboard-driven tiling window manager.",
+   "image": "lscr.io/linuxserver/webtop:fedora-i3",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-arch-xfce",
+   "name": "Arch Linux XFCE",
+   "description": "Arch Linux desktop with XFCE, a lightweight, classic desktop.",
+   "image": "lscr.io/linuxserver/webtop:arch-xfce",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-arch-kde",
+   "name": "Arch Linux KDE Plasma",
+   "description": "Arch Linux desktop with KDE Plasma, a full-featured modern desktop.",
+   "image": "lscr.io/linuxserver/webtop:arch-kde",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-arch-mate",
+   "name": "Arch Linux MATE",
+   "description": "Arch Linux desktop with MATE, a traditional GNOME 2-style desktop.",
+   "image": "lscr.io/linuxserver/webtop:arch-mate",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-arch-i3",
+   "name": "Arch Linux i3",
+   "description": "Arch Linux desktop with i3, a keyboard-driven tiling window manager.",
+   "image": "lscr.io/linuxserver/webtop:arch-i3",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-alpine-xfce",
+   "name": "Alpine XFCE",
+   "description": "Alpine desktop with XFCE, a lightweight, classic desktop.",
+   "image": "lscr.io/linuxserver/webtop:alpine-xfce",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-alpine-kde",
+   "name": "Alpine KDE Plasma",
+   "description": "Alpine desktop with KDE Plasma, a full-featured modern desktop.",
+   "image": "lscr.io/linuxserver/webtop:alpine-kde",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-alpine-mate",
+   "name": "Alpine MATE",
+   "description": "Alpine desktop with MATE, a traditional GNOME 2-style desktop.",
+   "image": "lscr.io/linuxserver/webtop:alpine-mate",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webtop-alpine-i3",
+   "name": "Alpine i3",
+   "description": "Alpine desktop with i3, a keyboard-driven tiling window manager.",
+   "image": "lscr.io/linuxserver/webtop:alpine-i3",
+   "family": "webtop",
+   "categories": [
+    "Desktops"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webtop-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "chromium",
+   "name": "Chromium",
+   "description": "Open-source web browser that Google Chrome is built on.",
+   "image": "lscr.io/linuxserver/chromium:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/chromium-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "firefox",
+   "name": "Firefox",
+   "description": "Mozilla's free and open-source web browser.",
+   "image": "lscr.io/linuxserver/firefox:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/firefox-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "chrome",
+   "name": "Google Chrome",
+   "description": "Google's web browser.",
+   "image": "lscr.io/linuxserver/chrome:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/chrome-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "brave",
+   "name": "Brave",
+   "description": "Privacy-focused Chromium-based browser that blocks ads and trackers.",
+   "image": "lscr.io/linuxserver/brave:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/brave-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "librewolf",
+   "name": "LibreWolf",
+   "description": "Firefox fork focused on privacy, security and user freedom.",
+   "image": "lscr.io/linuxserver/librewolf:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/librewolf-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "mullvad-browser",
+   "name": "Mullvad Browser",
+   "description": "Privacy browser by Mullvad VPN and the Tor Project, without the Tor network.",
+   "image": "lscr.io/linuxserver/mullvad-browser:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/mullvad-browser-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "msedge",
+   "name": "Microsoft Edge",
+   "description": "Microsoft's Chromium-based web browser.",
+   "image": "lscr.io/linuxserver/msedge:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/edge-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "vivaldi",
+   "name": "Vivaldi",
+   "description": "Highly customizable Chromium-based browser with built-in mail.",
+   "image": "lscr.io/linuxserver/vivaldi:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/vivaldi-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "opera",
+   "name": "Opera",
+   "description": "Chromium-based browser by Opera.",
+   "image": "lscr.io/linuxserver/opera:latest",
+   "family": "app",
+   "categories": [
+    "Browsers"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/opera-icon.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "libreoffice",
+   "name": "LibreOffice",
+   "description": "Free office suite: documents, spreadsheets, presentations.",
+   "image": "lscr.io/linuxserver/libreoffice:latest",
+   "family": "app",
+   "categories": [
+    "Office"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/libreoffice-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "obsidian",
+   "name": "Obsidian",
+   "description": "Markdown note-taking app with linked notes and plugins.",
+   "image": "lscr.io/linuxserver/obsidian:latest",
+   "family": "app",
+   "categories": [
+    "Office"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/obsidian-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "joplin",
+   "name": "Joplin",
+   "description": "Open-source notes and to-do app with sync.",
+   "image": "lscr.io/linuxserver/joplin:latest",
+   "family": "app",
+   "categories": [
+    "Office"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/joplin-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "zotero",
+   "name": "Zotero",
+   "description": "Collect, organize, cite and share research sources.",
+   "image": "lscr.io/linuxserver/zotero:latest",
+   "family": "app",
+   "categories": [
+    "Office"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/zotero-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "calibre",
+   "name": "Calibre",
+   "description": "E-book manager, converter and reader.",
+   "image": "lscr.io/linuxserver/calibre:latest",
+   "family": "app",
+   "categories": [
+    "Office"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/calibre-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "thunderbird",
+   "name": "Thunderbird",
+   "description": "Email, calendar and contacts client.",
+   "image": "lscr.io/linuxserver/thunderbird:latest",
+   "family": "app",
+   "categories": [
+    "Communication"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/thunderbird-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "signal",
+   "name": "Signal",
+   "description": "End-to-end encrypted messenger (desktop client).",
+   "image": "lscr.io/linuxserver/signal:latest",
+   "family": "app",
+   "categories": [
+    "Communication"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/signal-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "telegram",
+   "name": "Telegram",
+   "description": "Cloud-based messaging app.",
+   "image": "lscr.io/linuxserver/telegram:latest",
+   "family": "app",
+   "categories": [
+    "Communication"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/telegram-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "webcord",
+   "name": "WebCord",
+   "description": "Privacy-hardened Discord client.",
+   "image": "lscr.io/linuxserver/webcord:latest",
+   "family": "app",
+   "categories": [
+    "Communication"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/webcord-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "vscodium",
+   "name": "VSCodium",
+   "description": "Telemetry-free build of the VS Code editor.",
+   "image": "lscr.io/linuxserver/vscodium:latest",
+   "family": "app",
+   "categories": [
+    "Development"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/vscodium-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "github-desktop",
+   "name": "GitHub Desktop",
+   "description": "Git and GitHub client.",
+   "image": "lscr.io/linuxserver/github-desktop:latest",
+   "family": "app",
+   "categories": [
+    "Development"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/github-desktop-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "pycharm",
+   "name": "PyCharm",
+   "description": "JetBrains Python IDE.",
+   "image": "lscr.io/linuxserver/pycharm:latest",
+   "family": "app",
+   "categories": [
+    "Development"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/pycharm-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "wireshark",
+   "name": "Wireshark",
+   "description": "Network protocol analyzer.",
+   "image": "lscr.io/linuxserver/wireshark:latest",
+   "family": "app",
+   "categories": [
+    "Development",
+    "Utilities"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/wireshark-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "gimp",
+   "name": "GIMP",
+   "description": "Raster graphics and photo editor.",
+   "image": "lscr.io/linuxserver/gimp:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/gimp-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "krita",
+   "name": "Krita",
+   "description": "Professional digital painting program.",
+   "image": "lscr.io/linuxserver/krita:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/krita-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "inkscape",
+   "name": "Inkscape",
+   "description": "Vector graphics editor.",
+   "image": "lscr.io/linuxserver/inkscape:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/inkscape-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "darktable",
+   "name": "darktable",
+   "description": "Photography workflow and raw developer.",
+   "image": "lscr.io/linuxserver/darktable:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/darktable-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "rawtherapee",
+   "name": "RawTherapee",
+   "description": "Raw image processing program.",
+   "image": "lscr.io/linuxserver/rawtherapee:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/rawtherapee-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "digikam",
+   "name": "digiKam",
+   "description": "Professional photo management.",
+   "image": "lscr.io/linuxserver/digikam:latest",
+   "family": "app",
+   "categories": [
+    "Graphics"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/digikam.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "blender",
+   "name": "Blender",
+   "description": "3D creation suite: modeling, animation, rendering.",
+   "image": "lscr.io/linuxserver/blender:latest",
+   "family": "app",
+   "categories": [
+    "Graphics",
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/blender-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "freecad",
+   "name": "FreeCAD",
+   "description": "Parametric 3D CAD modeler.",
+   "image": "lscr.io/linuxserver/freecad:latest",
+   "family": "app",
+   "categories": [
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/freecad-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "kicad",
+   "name": "KiCad",
+   "description": "Electronics design automation suite.",
+   "image": "lscr.io/linuxserver/kicad:latest",
+   "family": "app",
+   "categories": [
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/kicad-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "orcaslicer",
+   "name": "OrcaSlicer",
+   "description": "Slicer for FDM 3D printers.",
+   "image": "lscr.io/linuxserver/orcaslicer:latest",
+   "family": "app",
+   "categories": [
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/orcaslicer-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "bambustudio",
+   "name": "Bambu Studio",
+   "description": "Project-based slicer for 3D printers.",
+   "image": "lscr.io/linuxserver/bambustudio:latest",
+   "family": "app",
+   "categories": [
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/bambustudio-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "cura",
+   "name": "UltiMaker Cura",
+   "description": "3D printing slicer.",
+   "image": "lscr.io/linuxserver/cura:latest",
+   "family": "app",
+   "categories": [
+    "3D & CAD"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/cura-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "kdenlive",
+   "name": "Kdenlive",
+   "description": "Non-linear video editor by KDE.",
+   "image": "lscr.io/linuxserver/kdenlive:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/kdenlive-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "shotcut",
+   "name": "Shotcut",
+   "description": "Cross-platform video editor.",
+   "image": "lscr.io/linuxserver/shotcut:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/shotcut-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "openshot",
+   "name": "OpenShot",
+   "description": "Easy-to-use video editor.",
+   "image": "lscr.io/linuxserver/openshot:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/openshot-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "handbrake",
+   "name": "HandBrake",
+   "description": "Video transcoder.",
+   "image": "lscr.io/linuxserver/handbrake:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/handbrake-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "audacity",
+   "name": "Audacity",
+   "description": "Multi-track audio editor and recorder.",
+   "image": "lscr.io/linuxserver/audacity:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/audacity-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "ardour",
+   "name": "Ardour",
+   "description": "Digital audio workstation.",
+   "image": "lscr.io/linuxserver/ardour:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/ardour-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "vlc",
+   "name": "VLC",
+   "description": "Media player for most audio and video formats.",
+   "image": "lscr.io/linuxserver/vlc:latest",
+   "family": "app",
+   "categories": [
+    "Media"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/vlc-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "steam",
+   "name": "Steam",
+   "description": "Valve's game store and launcher.",
+   "image": "lscr.io/linuxserver/steam:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/steam-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "retroarch",
+   "name": "RetroArch",
+   "description": "Front end for emulators and game engines.",
+   "image": "lscr.io/linuxserver/retroarch:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/retroarch-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "dolphin",
+   "name": "Dolphin",
+   "description": "GameCube and Wii emulator.",
+   "image": "lscr.io/linuxserver/dolphin:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/dolphin-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "pcsx2",
+   "name": "PCSX2",
+   "description": "PlayStation 2 emulator.",
+   "image": "lscr.io/linuxserver/pcsx2:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/pcsx2-logo.png",
+   "architectures": [
+    "amd64"
+   ]
+  },
+  {
+   "id": "duckstation",
+   "name": "DuckStation",
+   "description": "PlayStation 1 emulator.",
+   "image": "lscr.io/linuxserver/duckstation:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/duckstation-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "rpcs3",
+   "name": "RPCS3",
+   "description": "PlayStation 3 emulator.",
+   "image": "lscr.io/linuxserver/rpcs3:latest",
+   "family": "app",
+   "categories": [
+    "Games"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/rpcs3-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "filezilla",
+   "name": "FileZilla",
+   "description": "FTP, FTPS and SFTP client.",
+   "image": "lscr.io/linuxserver/filezilla:latest",
+   "family": "app",
+   "categories": [
+    "Utilities"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/filezilla-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "remmina",
+   "name": "Remmina",
+   "description": "Remote desktop client (RDP, VNC, SSH).",
+   "image": "lscr.io/linuxserver/remmina:latest",
+   "family": "app",
+   "categories": [
+    "Utilities"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/remmina-icon.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  },
+  {
+   "id": "keepassxc",
+   "name": "KeePassXC",
+   "description": "Password manager.",
+   "image": "lscr.io/linuxserver/keepassxc:latest",
+   "family": "app",
+   "categories": [
+    "Utilities"
+   ],
+   "thumbnail_url": "https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/keepassxc-logo.png",
+   "architectures": [
+    "amd64",
+    "arm64"
+   ]
+  }
+ ]
+}

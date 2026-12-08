@@ -1,0 +1,805 @@
+{
+ "settings": {
+  "allowed_origins": {
+   "overridden": true,
+   "value": "*"
+  },
+  "app_wait_ready": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "apps_catalog": {
+   "value": "https://raw.githubusercontent.com/linuxserver/proot-apps/master/metadata/metadata.yml"
+  },
+  "audio_bitrate": {
+   "allowed": [
+    "32000",
+    "48000",
+    "64000",
+    "96000",
+    "128000",
+    "192000",
+    "256000",
+    "320000",
+    "384000",
+    "510000"
+   ],
+   "overridden": false,
+   "value": "128000"
+  },
+  "audio_channels": {
+   "overridden": false,
+   "value": 2
+  },
+  "audio_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "audio_frame_duration_ms": {
+   "allowed": [
+    "2.5",
+    "5",
+    "10",
+    "20",
+    "40",
+    "60"
+   ],
+   "overridden": false,
+   "value": "10"
+  },
+  "audio_on_start": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "audio_redundancy": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "audio_redundancy_distance": {
+   "overridden": false,
+   "value": 2
+  },
+  "auto_gpu": {
+   "overridden": false,
+   "value": "true"
+  },
+  "backpressure_queue_size": {
+   "overridden": false,
+   "value": 120
+  },
+  "cert_reload_interval": {
+   "overridden": false,
+   "value": 30
+  },
+  "clipboard_enabled": {
+   "value": false
+  },
+  "clipboard_in_enabled": {
+   "value": false
+  },
+  "clipboard_out_enabled": {
+   "value": false
+  },
+  "clipboard_seamless": {
+   "locked": true,
+   "overridden": true,
+   "value": true
+  },
+  "color_scheme": {
+   "allowed": [
+    "light",
+    "dark",
+    "off"
+   ],
+   "overridden": false,
+   "value": "off"
+  },
+  "command_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "congestion_control": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "cpu_encode_threading": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "cursor_size": {
+   "overridden": false,
+   "value": -1
+  },
+  "debug_cursors": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "enable_basic_auth": {
+   "locked": false,
+   "overridden": true,
+   "value": true
+  },
+  "enable_binary_clipboard": {
+   "locked": true,
+   "overridden": true,
+   "value": true
+  },
+  "enable_clipboard": {
+   "overridden": true,
+   "value": "false"
+  },
+  "enable_cloudflare_turn": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "enable_collab": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_cursors": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "enable_dual_mode": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "enable_https": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "enable_metrics_http": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "enable_player2": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_player3": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_player4": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_rate_control": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "enable_resize": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "enable_shared": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_sharing": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "enable_webrtc_statistics": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "encoder": {
+   "allowed": [
+    "h264enc",
+    "h265enc",
+    "vp8enc",
+    "vp9enc",
+    "av1enc",
+    "jpeg"
+   ],
+   "overridden": true,
+   "value": "h264enc"
+  },
+  "encoder_backends": {
+   "value": {
+    "av1": {
+     "cbr_streams": false,
+     "fullcolor": {
+      "hardware": null,
+      "software": false
+     },
+     "hardware": null,
+     "software": "svt-av1",
+     "ten_bit": {
+      "hardware": null,
+      "software": {
+       "420": true,
+       "444": false
+      }
+     }
+    },
+    "h264": {
+     "cbr_streams": false,
+     "fullcolor": {
+      "hardware": null,
+      "software": true
+     },
+     "hardware": null,
+     "software": "x264",
+     "ten_bit": {
+      "hardware": null,
+      "software": {
+       "420": true,
+       "444": true
+      }
+     }
+    },
+    "h265": {
+     "cbr_streams": false,
+     "fullcolor": {
+      "hardware": null,
+      "software": true
+     },
+     "hardware": null,
+     "software": "x265",
+     "ten_bit": {
+      "hardware": null,
+      "software": {
+       "420": true,
+       "444": true
+      }
+     }
+    },
+    "vp8": {
+     "cbr_streams": false,
+     "fullcolor": {
+      "hardware": null,
+      "software": false
+     },
+     "hardware": null,
+     "software": "libvpx",
+     "ten_bit": {
+      "hardware": null,
+      "software": {
+       "420": false,
+       "444": false
+      }
+     }
+    },
+    "vp9": {
+     "cbr_streams": false,
+     "fullcolor": {
+      "hardware": null,
+      "software": true
+     },
+     "hardware": null,
+     "software": "libvpx",
+     "ten_bit": {
+      "hardware": null,
+      "software": {
+       "420": true,
+       "444": true
+      }
+     }
+    }
+   }
+  },
+  "file_transfer_limit_mbps": {
+   "overridden": false,
+   "value": 0.0
+  },
+  "file_transfers": {
+   "allowed": [],
+   "overridden": true,
+   "value": []
+  },
+  "force_aligned_resolution": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "frame_ancestors": {
+   "overridden": false,
+   "value": "'self'"
+  },
+  "framerate": {
+   "default": 60,
+   "max": 240,
+   "min": 8,
+   "overridden": false,
+   "value": [
+    8,
+    240
+   ]
+  },
+  "gamepad_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "gamepad_on_start": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "gpu_id": {
+   "overridden": false,
+   "value": ""
+  },
+  "jpeg_quality": {
+   "default": 40,
+   "max": 100,
+   "min": 1,
+   "overridden": false,
+   "value": [
+    1,
+    100
+   ]
+  },
+  "keyboard_shortcuts": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "keyframe_interval": {
+   "overridden": false,
+   "value": 0.0
+  },
+  "mac_cmd_as_ctrl": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "mac_ctrl_click_as_right_click": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "manual_height": {
+   "overridden": false,
+   "value": 0
+  },
+  "manual_resolution": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "manual_width": {
+   "overridden": false,
+   "value": 0
+  },
+  "microphone_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "microphone_on_demand": {
+   "value": false
+  },
+  "microphone_on_start": {
+   "overridden": false,
+   "value": false
+  },
+  "mode": {
+   "overridden": false,
+   "value": "websockets"
+  },
+  "paint_over_jpeg_quality": {
+   "default": 90,
+   "max": 100,
+   "min": 1,
+   "overridden": false,
+   "value": [
+    1,
+    100
+   ]
+  },
+  "printing_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "publish_input_devices": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "rate_control_mode": {
+   "allowed": [
+    "crf",
+    "cbr"
+   ],
+   "overridden": true,
+   "value": "crf"
+  },
+  "raw_pointer_motion": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "scaling_dpi": {
+   "allowed": [
+    "96",
+    "120",
+    "144",
+    "168",
+    "192",
+    "216",
+    "240",
+    "264",
+    "288"
+   ],
+   "overridden": false,
+   "value": "96"
+  },
+  "second_screen": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "stun_host": {
+   "overridden": false,
+   "value": "stun.l.google.com"
+  },
+  "stun_port": {
+   "overridden": false,
+   "value": 19302
+  },
+  "subfolder": {
+   "overridden": false,
+   "value": ""
+  },
+  "turn_host": {
+   "overridden": false,
+   "value": "staticauth.openrelay.metered.ca"
+  },
+  "turn_port": {
+   "overridden": false,
+   "value": 443
+  },
+  "turn_protocol": {
+   "overridden": false,
+   "value": "udp"
+  },
+  "turn_rest_protocol_header": {
+   "overridden": false,
+   "value": "x-turn-protocol"
+  },
+  "turn_rest_tls_header": {
+   "overridden": false,
+   "value": "x-turn-tls"
+  },
+  "turn_rest_uri": {
+   "overridden": false,
+   "value": ""
+  },
+  "turn_rest_username": {
+   "overridden": false,
+   "value": "selkies"
+  },
+  "turn_rest_username_auth_header": {
+   "overridden": false,
+   "value": "x-auth-user"
+  },
+  "turn_tls": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "turn_username": {
+   "overridden": false,
+   "value": ""
+  },
+  "ui_layout": {
+   "allowed": [
+    "default",
+    "wish",
+    "edge"
+   ],
+   "overridden": false,
+   "value": "default"
+  },
+  "ui_show_connection_indicator": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_show_core_buttons": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_show_logo": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_show_sidebar": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_apps": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "ui_sidebar_show_audio_settings": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_clipboard": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "ui_sidebar_show_files": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "ui_sidebar_show_fullscreen": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_gamepads": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "ui_sidebar_show_gaming_mode": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_keyboard_button": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_screen_settings": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_sharing": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "ui_sidebar_show_shortcuts": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_soft_buttons": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_stats": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_trackpad": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_video_settings": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "ui_sidebar_show_webcam": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "ui_title": {
+   "overridden": true,
+   "value": "Ubuntu XFCE"
+  },
+  "uinput_gamepad": {
+   "overridden": true,
+   "value": "false"
+  },
+  "use_browser_cursors": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "use_cpu": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "use_css_scaling": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "use_paint_over_quality": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "video_10bit": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "video_bitrate": {
+   "default": 8000,
+   "max": 1000000,
+   "min": 100,
+   "overridden": false,
+   "value": [
+    100,
+    1000000
+   ]
+  },
+  "video_crf": {
+   "default": 25,
+   "max": 50,
+   "min": 5,
+   "overridden": false,
+   "value": [
+    5,
+    50
+   ]
+  },
+  "video_fullcolor": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "video_max_qp": {
+   "overridden": false,
+   "value": 0
+  },
+  "video_min_qp": {
+   "overridden": false,
+   "value": 0
+  },
+  "video_on_start": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "video_paintover_burst_frames": {
+   "default": 5,
+   "max": 30,
+   "min": 1,
+   "overridden": false,
+   "value": [
+    1,
+    30
+   ]
+  },
+  "video_paintover_crf": {
+   "default": 18,
+   "max": 50,
+   "min": 5,
+   "overridden": false,
+   "value": [
+    5,
+    50
+   ]
+  },
+  "video_streaming_mode": {
+   "locked": false,
+   "overridden": true,
+   "value": false
+  },
+  "watermark_location": {
+   "overridden": false,
+   "value": -1
+  },
+  "wayland": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "wayland_socket_index": {
+   "overridden": false,
+   "value": -1
+  },
+  "webcam_enabled": {
+   "locked": true,
+   "overridden": true,
+   "value": false
+  },
+  "webcam_encoder": {
+   "allowed": [
+    "auto",
+    "h264",
+    "h265",
+    "vp8",
+    "vp9",
+    "av1",
+    "mjpeg"
+   ],
+   "overridden": false,
+   "value": "auto"
+  },
+  "webcam_height": {
+   "overridden": false,
+   "value": 720
+  },
+  "webcam_max_bitrate": {
+   "overridden": false,
+   "value": 2500
+  },
+  "webcam_on_demand": {
+   "value": false
+  },
+  "webcam_on_start": {
+   "overridden": false,
+   "value": false
+  },
+  "webcam_pixel_format": {
+   "overridden": false,
+   "value": "auto"
+  },
+  "webcam_width": {
+   "overridden": false,
+   "value": 1280
+  },
+  "webrtc_ice_lite": {
+   "locked": false,
+   "overridden": false,
+   "value": false
+  },
+  "webrtc_ignore_interfaces": {
+   "overridden": false,
+   "value": "docker0, br-*"
+  },
+  "webrtc_pacer": {
+   "locked": false,
+   "overridden": false,
+   "value": true
+  },
+  "webrtc_port_range": {
+   "overridden": false,
+   "value": ""
+  },
+  "webrtc_public_ip": {
+   "overridden": false,
+   "value": ""
+  },
+  "webrtc_tcp_mux_port": {
+   "overridden": false,
+   "value": 0
+  },
+  "webrtc_udp_mux_port": {
+   "overridden": false,
+   "value": 0
+  },
+  "ws_max_message_bytes": {
+   "value": 8388608
+  }
+ },
+ "type": "server_settings"
+}

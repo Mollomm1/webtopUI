@@ -8,6 +8,9 @@
 > (DLP) rules, on which hosts.
 
 Status: **draft v0.1** (2026-12-08). The delivery order is in [ROADMAP.md](../ROADMAP.md).
+Phase 1 (v0.1, single-host MVP) is implemented; where the build differs from
+this plan, the [ADRs](adr/README.md) and [spike results](spikes/README.md) say
+so and take precedence.
 
 ---
 
@@ -270,6 +273,14 @@ All of these map to Selkies env vars with `|locked` (§6.5).
 | Agent RPC | gRPC + mTLS, agent dials out | Works through NAT/firewalls |
 | Packaging | `docker compose` (manager + postgres) | Matches the LSIO audience; Docker-only by decision |
 
+As built in v0.1:
+- **Docker.** A small Engine API client instead of the Docker SDK
+  ([ADR 0008](adr/0008-own-docker-api-client.md)).
+- **SQL.** Hand-written SQL on `pgx` with `goose` migrations instead of `sqlc`
+  ([ADR 0009](adr/0009-hand-written-sql-and-goose.md)).
+- **UI components.** Tailwind with a few in-house components instead of
+  shadcn/ui.
+
 ### 5.3 Session routing (security-critical)
 Session containers run code the user controls, often with sudo. A user who can
 modify the Selkies web client inside their container could otherwise serve
@@ -357,8 +368,9 @@ requested → scheduling → pulling → creating → starting → ready ⇄ (pa
                                                               terminating → terminated
 ```
 - **ready** means the HTTP probe on `:3000` succeeds through the internal network.
-  Spike S4 checks whether `SELKIES_APP_WAIT_READY` gives a better signal. There is
-  no documented health endpoint.
+  S4 result: `GET /` (or the `SUBFOLDER`) with the session's credentials
+  answering 200 is a reliable signal, about 4 s after start
+  ([spikes/s4-lifecycle.md](spikes/s4-lifecycle.md)).
 - Activity: the gateway updates `last_activity_at` while any stream WebSocket is
   open (debounced). `SELKIES_RUN_AFTER_DISCONNECT` can call back to the manager as a
   backup signal.
@@ -390,6 +402,12 @@ requested → scheduling → pulling → creating → starting → ready ⇄ (pa
 | `sharing=false` | `SELKIES_ENABLE_SHARING=false\|locked`, `SELKIES_ENABLE_SHARED=false\|locked` |
 | `max_fps=30` | `SELKIES_FRAMERATE=8-30` |
 | always | `SELKIES_UI_*` locks to hide Apps install and session-switch controls unless allowed. `SELKIES_AUDIT_WEBHOOK_URL=<manager>/internal/audit/<sid>`, `SELKIES_AUDIT_WEBHOOK_TOKEN=<per-session>` |
+
+The table shows the original design. What v0.1 actually emits, verified per
+image, is in [spikes/s3-policy-matrix.md](spikes/s3-policy-matrix.md) and
+`internal/policy/translate.go`. Kiosk, for example, maps to `HARDEN_OPENBOX`
+with a locked maximized window, not `HARDEN_DESKTOP`, and Selkies command
+messages are off unless the app installer is allowed.
 
 A **compatibility matrix** per image family records which settings each image
 honors. Some hardening variables apply only to single-app images; full desktops
@@ -429,6 +447,10 @@ The Kasm shim (`/api/public/request_kasm`, `get_kasm_status`, `destroy_kasm`, `k
 | R2 | Resource cost: Selkies with software encoding is CPU-heavy. | Benchmark sessions per core; GPU encode path; document sizing |
 | R3 | Multi-host stream relay adds latency. | Benchmark relay vs. direct overlay (WireGuard mesh) in Phase 4 |
 
+Results are in [spikes/README.md](spikes/README.md). S1, S3 and S4 are done;
+S2, S5, S6 and S7 are deferred to the phases that need them (sharing,
+recording, idle disconnect, path-mode hardening).
+
 ---
 
 ## 8. Quality bar
@@ -456,4 +478,5 @@ The Kasm shim (`/api/public/request_kasm`, `get_kasm_status`, `destroy_kasm`, `k
 5. **License**: keep the current license (WTFPL).
 6. **Runtime**: plain Docker only. No Kubernetes backend or Helm chart.
 
-These should be copied into ADRs under `docs/adr/` during Phase 0.
+Recorded as ADRs 0002–0005 in [docs/adr/](adr/README.md). Later
+implementation decisions are ADRs 0006–0011.

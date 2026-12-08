@@ -1,0 +1,211 @@
+# Installing webtopUI (single host)
+
+webtopUI runs as one manager container next to PostgreSQL. The manager creates
+a container per desktop session on the same Docker host, puts each one on its
+own private network, and is the only thing exposed: no session container ever
+publishes a port.
+
+```
+browser ──HTTPS──▶ webtopUI manager ──private network per session──▶ webtop / app container
+                   (dashboard, API, gateway)
+```
+
+## Requirements
+
+| | |
+|---|---|
+| Host | Linux, amd64 or arm64 |
+| Docker | Engine **28 or newer** recommended (API 1.48). 20.10+ works; see [Docker < 28](#docker-older-than-28). Compose v2. |
+| DNS | Subdomain routing (default): a host name **and its wildcard**, e.g. `webtop.example.lan` and `*.webtop.example.lan`, pointing at the host. Path routing needs only the host name. |
+| Sizing | About 200 MiB RAM per idle XFCE session and 0.5–1 CPU core per session while streaming a mostly static desktop (video playback costs far more). Ten streamed sessions peaked at 2 GiB RAM on a 6-core, 8 GiB host; see [testing.md](testing.md). |
+
+## Quick start
+
+```sh
+git clone <this repository> webtopui && cd webtopui
+make image                       # or: docker buildx build -t webtopui:latest .
+cd deploy
+cp .env.example .env             # then edit it (at least POSTGRES_PASSWORD and WEBTOPUI_PUBLIC_URL)
+docker compose up -d
+docker compose logs webtopui     # shows the one-time setup token
+```
+
+Open `WEBTOPUI_PUBLIC_URL`, enter the setup token and create the first
+administrator. To skip the token, set `WEBTOPUI_ADMIN_USERNAME` and
+`WEBTOPUI_ADMIN_PASSWORD` in `.env` before the first start (they are only used
+while no administrator exists).
+
+Then, as the administrator:
+
+1. **Admin → Workspaces → Add from registry**: install a desktop (for example
+   *Ubuntu XFCE*) or an app. Installing pulls the image and pins its digest; the
+   row shows the progress and turns *Ready*.
+2. **Admin → Users**: create accounts. New users join the *All Users* group,
+   which can launch every workspace installed with the default groups.
+3. **Dashboard → Launch**. The desktop opens embedded in the dashboard; *New
+   tab* opens it on its own page. Sessions keep running when the tab closes and
+   can be resumed from any device until they expire.
+
+## Routing modes
+
+### Subdomain routing (default, recommended)
+
+Every session is served from its own origin,
+`https://<session-id>.webtop.example.lan`. A desktop's web page therefore
+cannot read the dashboard's cookies or call its API, even if a user with
+`sudo` modifies the web client inside their container.
+
+You need a wildcard DNS record. Typical homelab setups:
+
+- Pi-hole / dnsmasq: `address=/webtop.example.lan/192.168.1.10`
+- AdGuard Home: a DNS rewrite for `*.webtop.example.lan` and one for
+  `webtop.example.lan`
+- A public zone: `webtop.example.com A …` and `*.webtop.example.com CNAME webtop.example.com`
+
+For a quick local try, `*.localhost` names resolve to the loopback address in
+Chrome and Firefox without any DNS: use `WEBTOPUI_PUBLIC_URL=https://webtop.localhost:8443`
+and `WEBTOPUI_PORT=8443`.
+
+`WEBTOPUI_SESSION_DOMAIN` defaults to the public URL's host name; set it if
+sessions should live under another domain.
+
+### Path routing (fallback)
+
+`WEBTOPUI_ROUTING_MODE=path` serves sessions under
+`https://webtop.example.lan/s/<session-id>/` and needs no wildcard DNS or
+certificate. Sessions then share the dashboard's origin: **a user who can
+modify the desktop's web client (for example with sudo) could run script with
+the dashboard's privileges.** The admin console warns about this on every
+workspace that allows sudo. Use path routing only when all users are trusted
+or sudo stays off.
+
+## TLS
+
+Set `WEBTOPUI_TLS_MODE`:
+
+| Mode | Use it when | Notes |
+|---|---|---|
+| `selfsigned` (compose default) | Homelab, LAN only | webtopUI creates a local CA (10 years) and a server certificate for the host name and its wildcard (397 days, renewed at start-up when less than 30 days remain). Download the CA once from `https://<host>/ca.crt` and import it into your OS or browser trust store. Files live in `/data/tls`. |
+| `acme` | The host has a public DNS name | Let's Encrypt via [certmagic](https://github.com/caddyserver/certmagic). Subdomain routing needs a wildcard certificate, so DNS-01 is required: set `WEBTOPUI_ACME_DNS_PROVIDER=cloudflare` and `WEBTOPUI_ACME_DNS_API_TOKEN` (a token with *Zone → DNS → Edit*). In path mode, without a DNS provider, the certificate is obtained in the background after start-up through TLS-ALPN-01, which needs the CA to reach the manager on host port **443** (`WEBTOPUI_PORT=443`). To use HTTP-01 as well and redirect plain HTTP, set `WEBTOPUI_TLS_HTTP_LISTEN=:8081` and publish host port 80 to it. Certificates are kept in `/data/acme` and renewed automatically. |
+| `manual` | You already have certificates | `WEBTOPUI_TLS_CERT_FILE` / `WEBTOPUI_TLS_KEY_FILE` (mount them). Files are re-read within a minute of changing, so renewals need no restart. |
+| `off` | Behind your own reverse proxy | See below. |
+
+Browsers only allow the desktop stream (WebCodecs), clipboard and microphone in
+a secure context, so serve users over HTTPS. Plain `http://` works only on
+`localhost`.
+
+### Behind a reverse proxy
+
+Set `WEBTOPUI_TLS_MODE=off`, keep `WEBTOPUI_PUBLIC_URL=https://…` (what users
+type), bind the manager to the proxy only (e.g. `WEBTOPUI_BIND=127.0.0.1`) and
+list the proxy in `WEBTOPUI_TRUSTED_PROXIES` so client IPs come from
+`X-Forwarded-For`. The proxy must:
+
+- route both `webtop.example.com` and `*.webtop.example.com` to the manager,
+- pass the original `Host` header,
+- forward WebSocket upgrades and not buffer responses,
+- not add its own authentication or cookies on session hosts.
+
+Caddy:
+
+```caddyfile
+webtop.example.com, *.webtop.example.com {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	reverse_proxy 127.0.0.1:8443
+}
+```
+
+nginx:
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+server {
+	listen 443 ssl;
+	server_name webtop.example.com *.webtop.example.com;
+	ssl_certificate     /etc/ssl/webtop/fullchain.pem;   # wildcard certificate
+	ssl_certificate_key /etc/ssl/webtop/privkey.pem;
+	location / {
+		proxy_pass http://127.0.0.1:8443;
+		proxy_http_version 1.1;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_set_header Upgrade $http_upgrade;
+		proxy_set_header Connection $connection_upgrade;
+		proxy_buffering off;
+		proxy_read_timeout 1d;
+		client_max_body_size 0;
+	}
+}
+```
+
+## Security model in one page
+
+- **The manager is root-equivalent**: it holds the Docker socket. Protect the
+  host and the `.env` file accordingly.
+- **Session containers publish no ports.** Each runs on its own bridge network
+  (`webtopui-net-<id>`, from `10.213.0.0/16` by default); the manager joins
+  that network to proxy the stream, and other sessions cannot reach it. Run
+  `sudo scripts/check-exposure.sh` with two sessions running to verify this on
+  your host.
+- **Users never see container credentials**: each session gets a random
+  password, and the gateway adds it to every proxied request.
+- **Defaults are locked down**: sudo off, `no-new-privileges`, no Docker inside
+  sessions, microphone and webcam off, sharing and collaboration features of
+  Selkies disabled. Administrators open features per workspace or group.
+- **Egress is not filtered yet**: sessions can reach the internet and your LAN
+  like any container. Egress controls are planned for v0.4.
+
+## Persistent profiles
+
+Workspaces with *Persistent profile* on keep `/config` (the desktop user's
+home) in a Docker volume per user and workspace,
+`webtopui-profile-<user>-<workspace>`. It survives session deletion and is
+mounted again on the next launch.
+
+A profile is only ever used by one session. Two desktops writing the same
+home directory break each other: the display login, the sound server and
+browser profiles all keep state there. So with a persistent profile, each
+user can run **one session of that workspace at a time**. Launching it again
+offers to resume the running session, and a new one can start once the old
+one has shut down. Turning the option off does not delete the
+volumes; remove them with `docker volume rm` when no longer needed.
+
+## Backups
+
+- PostgreSQL: `docker compose exec db pg_dump -U webtopui webtopui > webtopui.sql`
+- The `webtopui-data` volume: `secret.key` (signs logins and encrypts session
+  credentials), `tls/`, `acme/`
+- Profile volumes (`docker volume ls --filter label=webtopui.kind=profile`)
+
+## Browsing from the Docker host itself
+
+Chrome and Edge abort page loads with `ERR_NETWORK_CHANGED` when the
+machine's network interfaces change, which Docker does each time it creates or
+removes a session network. Browsing webtopUI from the Docker host itself can
+therefore show a blank dashboard right after a session starts or stops; reload
+the page. Other machines on the network are not affected.
+
+## Docker older than 28
+
+Docker publishes a container's ports through the network that provides its
+default gateway. When the manager runs in a container it joins every session
+network, and on Docker 28+ it does so with a low gateway priority (API 1.48),
+so its published port never moves. Docker 20.10–27 have no gateway priority
+and pick the gateway network by name: there, the manager's published port can
+drop for a moment whenever a session starts or stops (browsers retry, but an
+in-flight request can fail). Use Docker 28 or newer.
+
+## Uninstalling
+
+```sh
+docker compose down -v      # manager, database and their volumes
+docker rm -f $(docker ps -aq --filter label=webtopui.managed=true)
+docker network rm $(docker network ls -q --filter label=webtopui.managed=true)
+docker volume rm $(docker volume ls -q --filter label=webtopui.managed=true)   # profiles
+```
+
+See also: [configuration.md](configuration.md) for every setting, and
+[upgrade.md](upgrade.md) before updating.
