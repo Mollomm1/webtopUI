@@ -1,0 +1,185 @@
+# webtopUI Roadmap
+
+The design and the Kasm feature-parity matrix are in [docs/PLAN.md](docs/PLAN.md).
+Effort estimates are rough, for **one full-time developer**. Re-estimate after Phase 0.
+
+Fixed decisions (PLAN §9): Go + React/TS + PostgreSQL. v0.1 targets a single
+homelab host. Per-session subdomains (wildcard DNS and TLS) are the default.
+No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
+
+| Phase | Version | Theme | Rough effort |
+|---|---|---|---|
+| 0 | — | Spikes, decisions, scaffolding | 2–3 wks |
+| 1 | v0.1 | **Single-host MVP**: launch webtops from a dashboard, securely | 6–8 wks |
+| 2 | v0.2–0.3 | **Teams**: SSO/2FA, group policies, sharing, API, GPU | 8–10 wks |
+| 3 | v0.4 | **Security & compliance**: filtering, egress, recording, SIEM | 6–8 wks |
+| 4 | v0.5–0.6 | **Scale-out**: agents, zones, scheduler, staging, roaming profiles | 8–10 wks |
+| 5 | v0.7–1.0 | **Ecosystem**: casting, RDP/VNC/SSH, extension, Kasm migration, hardening | 8–10 wks |
+
+---
+
+## Phase 0: Spikes & foundations
+
+**Goal:** settle the unknowns in PLAN §7 before committing to the design.
+
+- [x] Decide stack, v0.1 target, session-origin model, license, runtime (PLAN §9, decided 2026-12-08)
+- [ ] **S1** Go reverse-proxy PoC: webtop behind subdomain and `SUBFOLDER` routing, injected basic auth, WSS, audio, mic, gamepad over HTTPS
+- [ ] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke
+- [ ] **S3** Policy matrix: verify every DLP env var and `|locked` on webtop flavors and top LSIO app images; record results as test fixtures
+- [ ] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior
+- [ ] **S5** Recording PoC: `SELKIES_RECORDING_SOCKET` → ffmpeg → MP4 (audio?); capture audit-webhook payload samples
+- [ ] **S6** Input-idle detection approach
+- [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only)
+- [ ] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md`
+- [ ] ADRs written for each decision in `docs/adr/`
+
+**Exit criteria:** every spike has a written result; PLAN.md updated; CI green on an empty skeleton.
+
+---
+
+## Phase 1 — v0.1 Single-host MVP
+
+**Goal:** a homelab user runs `docker compose up`, creates users, and launches
+isolated webtop sessions from a dashboard without exposing a single container port.
+
+**Platform**
+- [ ] Manager binary with embedded SPA, Postgres, migrations, config file and env
+- [ ] Local Docker runtime driver (create/start/stop/remove, labels, reconcile on boot)
+- [ ] Gateway: HTTPS (built-in ACME or behind an external proxy), session routing, per-session credential injection, WebSocket proxying, activity tracking
+- [ ] Internal session network with inter-container communication (ICC) disabled; never publish ports
+- [ ] Resource limits: CPU, memory, `shm_size`, `pids_limit`
+
+**Identity**
+- [ ] Local users (argon2id), login/logout, password policy, lockout
+- [ ] Admin vs. user role; first-run admin bootstrap
+- [ ] Groups (basic) with workspace assignment
+
+**Workspaces**
+- [ ] Built-in registry: webtop flavors and curated LSIO Selkies app images; install = pull with progress
+- [ ] Custom image workspaces; categories, thumbnails, descriptions
+- [ ] Image digest pinning and an "update available" indicator
+
+**Sessions**
+- [ ] Launch → ready → connect (new tab or embedded view), delete
+- [ ] Resume existing session from dashboard (any device)
+- [ ] `max_sessions_per_user`, `session_time_limit`, keepalive expiration (delete)
+- [ ] Client language/timezone passthrough (`LC_ALL`, `TZ`)
+- [ ] Persistent profile per user and workspace (local volume), on/off per workspace
+
+**Policies v1** (group-level, translated to Selkies env with `|locked`)
+- [ ] Clipboard up/down/seamless, uploads, downloads, printing
+- [ ] Audio, microphone, webcam, gamepad
+- [ ] Sudo / `HARDEN_DESKTOP` / kiosk toggles
+- [ ] Per-image compatibility warnings in the admin UI
+
+**UI**
+- [ ] User dashboard: catalog, search, running sessions, launch/resume/delete
+- [ ] Admin console: users, groups, workspaces, live sessions (terminate)
+
+**Release**
+- [ ] `docker-compose.yml`, install guide, upgrade notes, multi-arch images (amd64/arm64)
+
+**Exit criteria:** E2E test (Playwright) covers login → launch → stream → policy lock visible → delete. Ten concurrent sessions on a reference host. No container port reachable from the LAN.
+
+---
+
+## Phase 2 — v0.2–0.3 Teams
+
+**Goal:** good enough to replace Kasm for a small organization.
+
+**Identity & access**
+- [ ] TOTP and WebAuthn 2FA; `require_2fa`, self-enrollment, admin reset
+- [ ] OIDC (with group-claim mapping and single logout), then SAML 2.0 and LDAP/AD
+- [ ] Full group settings with priority-based resolution (PLAN §6.4)
+- [ ] RBAC: roles = permission sets bound to groups; granular admin permissions
+- [ ] API keys (hashed, expiring, role-bound)
+
+**Sessions**
+- [ ] Stop/start and pause/resume; keepalive expiration actions (delete/stop/pause)
+- [ ] Idle disconnect (based on the Phase 0 S6 result)
+- [ ] **Session sharing** via secure mode: view-only and full-control links, per-user or link-based, revocable, expiring
+- [ ] Admin shadowing (view or take over any session) with audit trail
+- [ ] Session history and event timeline
+
+**Workspaces**
+- [ ] Volume and file mappings with `{username}`/`{user_id}`/attribute templates (system/group/workspace/user)
+- [ ] Exec hooks (`first_launch`, `go`, `assign`), launch forms, admin run-config override (validated)
+- [ ] Link workspaces, session banner, hide-from-dashboard
+- [ ] Network selection / restrict-to-network
+- [ ] GPU on a single host: `/dev/dri` and NVIDIA, GPU count per workspace, `DRINODE`/`DRI_NODE`
+
+**DLP & UX**
+- [ ] Per-session watermark (username, IP, time) via generated PNG
+- [ ] Streaming profiles (encoder, FPS and bitrate caps), multi-monitor toggle
+- [ ] Profile management: enforce / user opt-in / reset
+
+**Platform**
+- [ ] Public REST API `/api/v1` (OpenAPI 3.1) + docs site
+- [ ] Audit log (our events and Selkies audit webhook), basic admin dashboard (active sessions, launches per day, top workspaces)
+- [ ] Branding: logo, colors, login notice, page title
+- [ ] PWA manifest
+
+**Exit criteria:** OIDC-backed org of 50 users on one host. Sharing works across two users with revocation. API lets an external app launch and destroy sessions.
+
+---
+
+## Phase 3 — v0.4 Security & compliance
+
+**Goal:** cover the features Kasm needs a license for (recording, web-filter
+categorization), plus the controls security teams ask for.
+
+- [ ] **Web filtering**: policies (allow/deny lists, deny-by-default, safe search, categories via open lists, TLS-bypass list). Enforced by browser enterprise policies, a filtering egress proxy, and DNS.
+- [ ] **Egress gateways**: per-session VPN/proxy via `gluetun`-style gateway containers; group-assigned or user-selectable
+- [ ] **Session recording**: recorder from the Selkies recording socket; S3-compatible upload with path templates; retention; audited playback and download
+- [ ] **SIEM forwarding**: syslog (RFC 5424), Splunk HEC, generic HTTP/webhook sinks
+- [ ] **Usage limits**: hours per day/week/month/total, per user or group
+- [ ] Reports: usage, concurrency, per-image, per-user; CSV export; Prometheus `/metrics`
+- [ ] Optional runtimes per workspace: gVisor (`runsc`), Sysbox (for DinD)
+- [ ] Create image from session (`docker commit`, optional push)
+- [ ] Session thumbnails on dashboard
+- [ ] Threat model document; internal security review of the gateway
+
+**Exit criteria:** recorded session is downloadable and audited; filtered browser blocks a deny-listed and a categorized domain; all session traffic for a group exits through a VPN gateway.
+
+---
+
+## Phase 4 — v0.5–0.6 Scale-out
+
+**Goal:** multiple Docker hosts behave like one pool.
+
+- [ ] `webtopui-agent`: join-token enrollment, mTLS, outbound gRPC, heartbeat with capacity and GPU inventory
+- [ ] Stream relay through agent tunnel (benchmark against a direct WireGuard mesh)
+- [ ] Zones; user/group zone preference; gateway per zone
+- [ ] Scheduler: label/GPU/image-cached filters; least-loaded or bin-pack scoring; drain mode
+- [ ] Image pre-pull and pinned images per zone
+- [ ] **Session staging**: pre-warmed pools per workspace and zone, with Kasm-equivalent compatibility rules
+- [ ] **Roaming profiles**: S3-backed profile sync (stop → upload, start → restore)
+- [ ] **Storage providers**: rclone-backed per-user mounts (S3, WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox), with mapping limits and read-only option
+- [ ] HA manager (multiple stateless replicas, leader election for reaper and scheduler)
+- [ ] Autoscaling provider interface and first providers (Proxmox, Hetzner)
+- [ ] Agent and system metrics in dashboard
+
+**Exit criteria:** 3-host cluster; killing one host leaves others serving; staged session connects in under 3 s; a user's profile follows them across hosts.
+
+---
+
+## Phase 5 — v0.7–1.0 Ecosystem & GA
+
+- [ ] **Casting**: `/cast/<key>` links, anonymous users, rate limits, CAPTCHA, referrer restriction, valid-until, enforced client settings, dynamic `url` param
+- [ ] **Server workspaces**: RDP/VNC/SSH through `guacd`, server pools, user–server assignment, RemoteApp
+- [ ] Browser extension ("open in isolated browser") and one-time login links
+- [ ] Kasm-compatible API shim (`/api/public/request_kasm`, …) and a **Kasm → webtopUI migration tool** (users, groups, workspaces, settings through Kasm's API)
+- [ ] Optional KasmVNC-image workspace type (run existing `kasmweb/*` images)
+- [ ] SCIM 2.0 provisioning
+- [ ] i18n framework and first translations; accessibility pass
+- [ ] External security audit; performance and soak tests; docs freeze
+- [ ] **v1.0**: stable API (semver), documented upgrade path, migration guide
+
+---
+
+## Later / ideas backlog
+- SQLite "lite mode" for tiny installs
+- Mobile companion app / deep links
+- AI agent sessions via Selkies Pelorus / Computer Use API (`/api/computer-use`)
+- Scheduled sessions / classroom mode (pre-launch for a group at a set time)
+- Per-session cost accounting for cloud autoscaled hosts
