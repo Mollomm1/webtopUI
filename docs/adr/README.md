@@ -17,3 +17,4 @@ rewriting an accepted one; mark the old one *Superseded by NNNN*.
 | [0009](0009-hand-written-sql-and-goose.md) | Hand-written SQL with pgx; goose migrations | Accepted |
 | [0010](0010-tls-modes.md) | TLS modes, including a built-in self-signed CA | Accepted |
 | [0011](0011-embedded-spa-and-openapi-contract.md) | SPA embedded in the binary; OpenAPI as the API contract | Accepted |
+| [0012](0012-gpu-acceleration.md) | GPU acceleration and Wayland as opt-in workspace settings; render nodes only | Accepted |

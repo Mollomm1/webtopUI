@@ -64,6 +64,7 @@ and these ADRs:
 - [0006 One network per session](docs/adr/0006-network-per-session.md)
 - [0007 Policy resolution and enforcement](docs/adr/0007-policy-resolution-and-enforcement.md)
 - [0010 TLS modes](docs/adr/0010-tls-modes.md)
+- [0012 GPU acceleration](docs/adr/0012-gpu-acceleration.md)
 
 Operator guidance is in [docs/install.md](docs/install.md#security-model-in-one-page).
 
@@ -84,5 +85,7 @@ In short:
 - **Defaults.** Containers run with `no-new-privileges`, sudo off and resource
   limits. Microphone, webcam, Selkies command messages and Selkies sharing are
   off by default.
+- **GPUs.** Off by default. A workspace with a GPU gets one DRI render node
+  (never a card node) or the NVIDIA devices the toolkit provides.
 - **Self-check.** `scripts/check-exposure.sh` verifies the network isolation
   on a running host.

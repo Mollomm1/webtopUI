@@ -268,6 +268,7 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		ShmMB:           ws.ShmMB,
 		PidsLimit:       ws.PidsLimit,
 		NoNewPrivileges: !r.Bool(policy.Sudo) || r.Bool(policy.HardenDesktop),
+		Graphics:        workspaceGraphics(ws),
 		PolicyHash:      policyHash(policy.Env(r)),
 	}
 	if ws.PersistentProfile {
@@ -308,9 +309,17 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 	log.Info("session ready", "took", time.Since(start).Round(100*time.Millisecond), "ip", inst.IP)
 }
 
-// containerEnv merges policy env with per-session values.
+// workspaceGraphics is the GPU and display setup of a workspace's sessions.
+func workspaceGraphics(ws *store.Workspace) runtime.Graphics {
+	return runtime.Graphics{GPU: ws.GPU, Device: ws.GPUDevice, ForceWayland: ws.ForceWayland}
+}
+
+// containerEnv merges policy env with graphics and per-session values.
 func (m *Manager) containerEnv(sess *store.Session, ws *store.Workspace, r policy.Resolved, secret string) map[string]string {
 	env := policy.Env(r)
+	for k, v := range workspaceGraphics(ws).Env() {
+		env[k] = v
+	}
 	env["CUSTOM_USER"] = SessionUser
 	env["PASSWORD"] = secret
 	env["TITLE"] = ws.Name

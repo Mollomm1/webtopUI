@@ -621,10 +621,15 @@ export interface components {
             status?: string;
         };
         CompatWarning: {
-            /** @description Policy key */
+            /** @description Policy key, `gpu` or `force_wayland` for the graphics settings, or "*" for the whole image */
             key: string;
             message: string;
         };
+        /**
+         * @description none = software rendering and encoding; dri = Intel or AMD GPU through one DRI render node; nvidia = NVIDIA GPUs through the NVIDIA Container Toolkit
+         * @enum {string}
+         */
+        GPUKind: "none" | "dri" | "nvidia";
         Workspace: {
             /** Format: uuid */
             id: string;
@@ -654,6 +659,11 @@ export interface components {
             pids_limit: number;
             /** @description Keep /config in a per-user volume across sessions. A user can then run one session of this workspace at a time. */
             persistent_profile: boolean;
+            gpu: components["schemas"]["GPUKind"];
+            /** @description Which GPU. dri: a render node on the Docker host, e.g. /dev/dri/renderD129 (empty: /dev/dri/renderD128). nvidia: GPU indexes or UUIDs separated by commas, e.g. 0,1 (empty: all GPUs). Always empty for none. */
+            gpu_device: string;
+            /** @description Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack */
+            force_wayland: boolean;
             enabled: boolean;
             settings: components["schemas"]["PolicyValues"];
             group_ids: string[];
@@ -675,6 +685,10 @@ export interface components {
             shm_mb?: number;
             pids_limit?: number;
             persistent_profile?: boolean;
+            gpu?: components["schemas"]["GPUKind"];
+            /** @description Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default */
+            gpu_device?: string;
+            force_wayland?: boolean;
             enabled?: boolean;
             settings?: components["schemas"]["PolicyValues"];
             group_ids?: string[];

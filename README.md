@@ -28,6 +28,8 @@ implemented. SSO, sharing and recording come in later phases.
   - Per-user session limits, time limits and keepalive expiry.
   - The browser's language and time zone are passed to the session.
   - Optional persistent profiles.
+  - Optional GPU acceleration per workspace (Intel/AMD render node or NVIDIA),
+    with or without forced Wayland.
 - **Isolation.**
   - Each session gets its own container, its own private network and, by
     default, its own browser origin (`<session>.webtop.example.lan`).

@@ -20,6 +20,7 @@ export type ImageFamily = Schemas['ImageFamily'];
 export type ImageStatus = Schemas['ImageStatus'];
 export type PullProgress = Schemas['PullProgress'];
 export type CompatWarning = Schemas['CompatWarning'];
+export type GPUKind = Schemas['GPUKind'];
 export type Workspace = Schemas['Workspace'];
 export type WorkspaceInput = Schemas['WorkspaceInput'];
 export type RegistryEntry = Schemas['RegistryEntry'];

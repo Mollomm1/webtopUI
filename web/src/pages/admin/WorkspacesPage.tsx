@@ -13,6 +13,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip } from '@/components/ui/tooltip';
+import { gpuOption } from '@/lib/graphics';
 import { toast } from '@/lib/toast';
 
 function pullLabel(w: Workspace): string {
@@ -126,7 +127,19 @@ export function WorkspacesPage() {
                     </Link>
                     <CompatIcon workspace={w} />
                   </div>
-                  <div className="text-xs text-muted-foreground capitalize">{w.family}</div>
+                  <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                    <span className="capitalize">{w.family}</span>
+                    {w.gpu !== 'none' && (
+                      <Badge variant="info" title={w.gpu_device || undefined} data-testid="workspace-gpu">
+                        {gpuOption(w.gpu).short}
+                      </Badge>
+                    )}
+                    {w.force_wayland && (
+                      <Badge variant="outline" data-testid="workspace-wayland">
+                        Wayland
+                      </Badge>
+                    )}
+                  </div>
                 </TableCell>
                 <TableCell className="max-w-64">
                   <div className="truncate font-mono text-xs" title={w.image}>
