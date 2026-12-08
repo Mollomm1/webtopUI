@@ -96,3 +96,7 @@ here but in the admin console: **Settings** (system defaults), **Groups** and
 lowest priority number wins (ties by name); groups win over system settings.
 The resolved policy is frozen when a session launches. See
 [ADR 0007](adr/0007-policy-resolution-and-enforcement.md).
+
+GPU acceleration and Wayland are set per workspace too, in its **Graphics**
+card; the host needs the GPU drivers (see
+[install.md](install.md#gpu-acceleration-and-wayland)).

@@ -12,6 +12,13 @@ import (
 //go:embed registry.json
 var registryJSON []byte
 
+// Wayland support of an image, as LinuxServer documents it.
+const (
+	WaylandYes  = "yes"  // runs Wayland on request (PIXELFLUX_WAYLAND)
+	WaylandNo   = "no"   // X11 only
+	WaylandOnly = "only" // always Wayland
+)
+
 type Entry struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -21,6 +28,21 @@ type Entry struct {
 	Categories    []string `json:"categories"`
 	ThumbnailURL  string   `json:"thumbnail_url"`
 	Architectures []string `json:"architectures"`
+	// Wayland is WaylandYes, WaylandNo or WaylandOnly; "" = not documented.
+	Wayland string `json:"wayland,omitempty"`
+}
+
+// ForImage returns the entry installed as a workspace (registryID) while the
+// workspace still runs the entry's image.
+func (r *Registry) ForImage(registryID *string, image string) (*Entry, bool) {
+	if registryID == nil {
+		return nil, false
+	}
+	e, ok := r.byID[*registryID]
+	if !ok || e.Image != image {
+		return nil, false
+	}
+	return e, true
 }
 
 type file struct {

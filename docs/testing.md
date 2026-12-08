@@ -2,9 +2,9 @@
 
 | Layer | Command | Needs | What it covers |
 |---|---|---|---|
-| Unit | `make test` | Go | Auth (argon2id, password policy, secrets), login rate limiting, config loading and validation, built-in registry, gateway (tickets, desk cookies, cookie scoping, logout closing streams), policy resolution and the translator's golden env output, runtime helpers, TLS (redirect, certificate reload, ACME logging) |
+| Unit | `make test` | Go | Auth (argon2id, password policy, secrets), login rate limiting, config loading and validation, built-in registry, gateway (tickets, desk cookies, cookie scoping, logout closing streams), policy resolution and the translator's golden env output, runtime helpers, GPU and Wayland settings (validation, devices, env, launch errors, warnings), TLS (redirect, certificate reload, ACME logging) |
 | Lint | `make lint`, `make web-check` | Go, Node | `gofmt`, `go vet`, TypeScript, ESLint, generated API types in sync with `api/openapi.yaml` |
-| Integration | `make integration` | Docker | Starts a real Selkies image with the translator's env and checks every setting and lock the server sends to clients (spike [S3](spikes/s3-policy-matrix.md)). `WEBTOPUI_TEST_IMAGE` picks the image. |
+| Integration | `make integration` | Docker | Starts a real Selkies image with the translator's env and checks every setting and lock the server sends to clients (spike [S3](spikes/s3-policy-matrix.md)), and that Force Wayland reaches Selkies. `WEBTOPUI_TEST_IMAGE` picks the image; `WEBTOPUI_TEST_RENDER_NODE=/dev/dri/renderD128` runs the Wayland check on that GPU. |
 | End-to-end | `make e2e` | A running stack, Chromium | Browser tests through the real gateway; see [e2e/README.md](../e2e/README.md) |
 | Load | `scripts/load-test.sh [sessions] [hold-s]` | A running stack | N sessions launched at once, all streamed, held, re-checked |
 | Exposure | `sudo scripts/check-exposure.sh` | 2+ running sessions | No session port reachable from the host, the LAN, another Docker network or another session |
@@ -131,6 +131,31 @@ exposure check passed: no session port is reachable except through the webtopUI 
 - **Multi-arch image.** `make image-multiarch` builds `linux/amd64` and
   `linux/arm64` by cross-compiling (no emulation).
 
+## GPU acceleration and Wayland
+
+Checked on 2026-12-08 on a VM host with a virtio-gpu (virgl) render node,
+with the manager running on the host in path routing and
+`lscr.io/linuxserver/webtop:ubuntu-xfce` (`c069b8aa-ls16`, Selkies 2.3.0):
+
+- **Intel/AMD path with Force Wayland.** The session was ready in 4 s. Its
+  container had exactly one device, `/dev/dri/renderD128`, plus
+  `DRINODE`/`DRI_NODE` and `PIXELFLUX_WAYLAND`/`SELKIES_WAYLAND`. It kept
+  `no-new-privileges` and published no ports. The log showed
+  `GPU: virgl … on /dev/dri/renderD128`,
+  `[Wayland] Renderer: GL on /dev/dri/renderD128` and `Wayland capture`, and
+  XFCE ran under labwc.
+- **Missing render node** (`/dev/dri/renderD129`): the launch failed with
+  "GPU render node /dev/dri/renderD129 does not exist on the Docker host".
+- **NVIDIA on a host without the toolkit**: the console warned that Docker
+  has no `nvidia` runtime. The launch dropped the missing
+  `/dev/nvidia-modeset`, retried, and failed with "the Docker host cannot
+  provide NVIDIA GPUs; install the NVIDIA Container Toolkit".
+- **API validation**: card nodes and unknown GPU kinds are refused, and
+  switching the GPU kind resets the device.
+- **Integration test** `TestGraphics` with
+  `WEBTOPUI_TEST_RENDER_NODE=/dev/dri/renderD128`: Selkies reports
+  `wayland: true`. The policy cases still pass.
+
 ## Not covered yet
 
 - ACME DNS-01 with a real Cloudflare zone, which subdomain routing needs for
@@ -139,6 +164,9 @@ exposure check passed: no session port is reachable except through the webtopUI 
 - Microphone, webcam and gamepad with real devices. Their settings and locks
   are checked by the integration test, but the headless browser has no
   devices.
+- NVIDIA GPUs with a real driver and toolkit, and VA-API encoding on a
+  physical Intel/AMD GPU. The test host only has a virtual GPU without video
+  encoding.
 - E2E and integration tests in CI. They need a Docker host and multi-GB images,
   so they run manually or on a self-hosted runner (`workflow_dispatch` in
   `.github/workflows/ci.yml`).

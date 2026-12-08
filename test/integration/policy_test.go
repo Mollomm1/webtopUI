@@ -1,10 +1,13 @@
 //go:build integration
 
 // Package integration runs real Selkies images to check that the policy
-// translator's output is enforced (spike S3, PLAN §8 / risk R1).
+// translator's output is enforced (spike S3, PLAN §8 / risk R1), and that
+// the workspace graphics settings reach Selkies (ADR 0012).
 //
 //	WEBTOPUI_TEST_IMAGE=lscr.io/linuxserver/webtop:ubuntu-xfce \
 //	  go test -tags integration ./test/integration/ -run Policy -v
+//	WEBTOPUI_TEST_RENDER_NODE=/dev/dri/renderD128 \
+//	  go test -tags integration ./test/integration/ -run Graphics -v
 package integration
 
 import (
@@ -24,6 +27,7 @@ import (
 
 	"webtopui/internal/docker"
 	"webtopui/internal/policy"
+	"webtopui/internal/runtime"
 )
 
 type want struct {
@@ -103,7 +107,9 @@ var cases = []struct {
 	}},
 }
 
-func TestPolicyEnforcement(t *testing.T) {
+// setup connects to Docker and makes sure the test image is present.
+func setup(t *testing.T) (context.Context, *docker.Client, string) {
+	t.Helper()
 	image := os.Getenv("WEBTOPUI_TEST_IMAGE")
 	if image == "" {
 		image = "lscr.io/linuxserver/webtop:ubuntu-xfce"
@@ -120,11 +126,16 @@ func TestPolicyEnforcement(t *testing.T) {
 			t.Fatalf("pull: %v", err)
 		}
 	}
+	return ctx, dc, image
+}
+
+func TestPolicyEnforcement(t *testing.T) {
+	ctx, dc, image := setup(t)
 	var mu sync.Mutex
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			settings := runAndReadSettings(ctx, t, dc, image, tc.name, policy.Env(policy.Resolve(nil, nil, tc.values)))
+			settings := runAndReadSettings(ctx, t, dc, image, tc.name, policy.Env(policy.Resolve(nil, nil, tc.values)), runtime.Graphics{})
 			mu.Lock()
 			defer mu.Unlock()
 			for key, w := range tc.expect {
@@ -149,6 +160,25 @@ func TestPolicyEnforcement(t *testing.T) {
 	}
 }
 
+// TestGraphics checks that Force Wayland reaches Selkies, on the GPU render
+// node named by WEBTOPUI_TEST_RENDER_NODE (e.g. /dev/dri/renderD128) when set,
+// else in software (ADR 0012).
+func TestGraphics(t *testing.T) {
+	ctx, dc, image := setup(t)
+	g := runtime.Graphics{GPU: runtime.GPUNone, ForceWayland: true}
+	if node := os.Getenv("WEBTOPUI_TEST_RENDER_NODE"); node != "" {
+		g.GPU, g.Device = runtime.GPUDRI, node
+	}
+	settings := runAndReadSettings(ctx, t, dc, image, "graphics", policy.Env(policy.Resolve(nil, nil, nil)), g)
+	var wayland struct {
+		Value any `json:"value"`
+	}
+	if err := json.Unmarshal(settings["wayland"], &wayland); err != nil || wayland.Value != true {
+		t.Errorf("wayland = %s, want true", settings["wayland"])
+	}
+	t.Logf("GPU %s %s: encoder backends %s", g.GPU, g.Device, settings["encoder_backends"])
+}
+
 func normalize(v any) any {
 	if v == nil {
 		return []any{} // an empty list is reported as null by some versions
@@ -170,12 +200,18 @@ func envOr(k, d string) string {
 	return d
 }
 
-// runAndReadSettings starts the image with env, waits for Selkies, connects to
-// its WebSocket and returns the "settings" object the server sends clients.
-func runAndReadSettings(ctx context.Context, t *testing.T, dc *docker.Client, image, name string, env map[string]string) map[string]json.RawMessage {
+// runAndReadSettings starts the image with env and g's devices and env, waits
+// for Selkies, connects to its WebSocket and returns the "settings" object the
+// server sends clients.
+func runAndReadSettings(ctx context.Context, t *testing.T, dc *docker.Client, image, name string, env map[string]string, g runtime.Graphics) map[string]json.RawMessage {
 	t.Helper()
 	const user, pass = "itest", "integration-test-password"
+	for k, v := range g.Env() {
+		env[k] = v
+	}
 	env["CUSTOM_USER"], env["PASSWORD"], env["START_DOCKER"] = user, pass, "false"
+	hc := docker.HostConfig{ShmSize: 1 << 30, Memory: 2 << 30}
+	g.Apply(&hc, false)
 	var list []string
 	for k, v := range env {
 		list = append(list, k+"="+v)
@@ -184,7 +220,7 @@ func runAndReadSettings(ctx context.Context, t *testing.T, dc *docker.Client, im
 	_ = dc.ContainerRemove(ctx, cname)
 	id, err := dc.ContainerCreate(ctx, cname, docker.ContainerConfig{Image: image, Env: list,
 		Labels: map[string]string{"webtopui.itest": "true"}},
-		docker.HostConfig{ShmSize: 1 << 30, Memory: 2 << 30}, "bridge")
+		hc, "bridge")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

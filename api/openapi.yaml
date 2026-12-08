@@ -807,12 +807,17 @@ components:
       type: object
       required: [key, message]
       properties:
-        key: { type: string, description: Policy key, or "*" for the whole image }
+        key: { type: string, description: 'Policy key, `gpu` or `force_wayland` for the graphics settings, or "*" for the whole image' }
         message: { type: string }
+
+    GPUKind:
+      type: string
+      enum: [none, dri, nvidia]
+      description: 'none = software rendering and encoding; dri = Intel or AMD GPU through one DRI render node; nvidia = NVIDIA GPUs through the NVIDIA Container Toolkit'
 
     Workspace:
       type: object
-      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, enabled, settings, group_ids, compat_warnings, created_at, updated_at]
+      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -839,6 +844,11 @@ components:
         shm_mb: { type: integer }
         pids_limit: { type: integer, description: '0 = unlimited' }
         persistent_profile: { type: boolean, description: Keep /config in a per-user volume across sessions. A user can then run one session of this workspace at a time. }
+        gpu: { $ref: '#/components/schemas/GPUKind' }
+        gpu_device:
+          type: string
+          description: 'Which GPU. dri: a render node on the Docker host, e.g. /dev/dri/renderD129 (empty: /dev/dri/renderD128). nvidia: GPU indexes or UUIDs separated by commas, e.g. 0,1 (empty: all GPUs). Always empty for none.'
+        force_wayland: { type: boolean, description: 'Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack' }
         enabled: { type: boolean }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:
@@ -866,6 +876,11 @@ components:
         shm_mb: { type: integer, minimum: 64 }
         pids_limit: { type: integer, minimum: 0 }
         persistent_profile: { type: boolean }
+        gpu: { $ref: '#/components/schemas/GPUKind' }
+        gpu_device:
+          type: string
+          description: 'Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default'
+        force_wayland: { type: boolean }
         enabled: { type: boolean }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:

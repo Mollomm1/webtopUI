@@ -36,11 +36,15 @@ type Workspace struct {
 	ShmMB             int           `json:"shm_mb"`
 	PidsLimit         int           `json:"pids_limit"`
 	PersistentProfile bool          `json:"persistent_profile"`
-	Enabled           bool          `json:"enabled"`
-	Settings          policy.Values `json:"settings"`
-	GroupIDs          []string      `json:"group_ids"`
-	CreatedAt         time.Time     `json:"created_at"`
-	UpdatedAt         time.Time     `json:"updated_at"`
+	// GPU is none, dri or nvidia; GPUDevice selects the GPU ("" = default).
+	GPU          string        `json:"gpu"`
+	GPUDevice    string        `json:"gpu_device"`
+	ForceWayland bool          `json:"force_wayland"`
+	Enabled      bool          `json:"enabled"`
+	Settings     policy.Values `json:"settings"`
+	GroupIDs     []string      `json:"group_ids"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
 // UpdateAvailable reports whether the registry has a newer manifest for the tag.
@@ -50,7 +54,8 @@ func (w *Workspace) UpdateAvailable() bool {
 
 const wsCols = `w.id, w.name, w.description, w.image, w.image_digest, w.image_status, w.image_error, w.pull_progress,
 	w.remote_digest, w.update_checked_at, w.registry_id, w.family, w.categories, w.thumbnail_url, w.cpu_cores::float8,
-	w.memory_mb, w.shm_mb, w.pids_limit, w.persistent_profile, w.enabled, w.settings, w.created_at, w.updated_at,
+	w.memory_mb, w.shm_mb, w.pids_limit, w.persistent_profile, w.gpu, w.gpu_device, w.force_wayland, w.enabled,
+	w.settings, w.created_at, w.updated_at,
 	coalesce((select array_agg(x.group_id::text order by x.group_id) from workspace_groups x where x.workspace_id = w.id), '{}')`
 
 func scanWorkspace(r pgx.Row) (*Workspace, error) {
@@ -58,8 +63,8 @@ func scanWorkspace(r pgx.Row) (*Workspace, error) {
 	var progress, settings []byte
 	err := r.Scan(&w.ID, &w.Name, &w.Description, &w.Image, &w.ImageDigest, &w.ImageStatus, &w.ImageError, &progress,
 		&w.RemoteDigest, &w.UpdateCheckedAt, &w.RegistryID, &w.Family, &w.Categories, &w.ThumbnailURL, &w.CPUCores,
-		&w.MemoryMB, &w.ShmMB, &w.PidsLimit, &w.PersistentProfile, &w.Enabled, &settings, &w.CreatedAt, &w.UpdatedAt,
-		&w.GroupIDs)
+		&w.MemoryMB, &w.ShmMB, &w.PidsLimit, &w.PersistentProfile, &w.GPU, &w.GPUDevice, &w.ForceWayland, &w.Enabled,
+		&settings, &w.CreatedAt, &w.UpdatedAt, &w.GroupIDs)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -131,6 +136,9 @@ type WorkspacePatch struct {
 	ShmMB             *int
 	PidsLimit         *int
 	PersistentProfile *bool
+	GPU               *string
+	GPUDevice         *string
+	ForceWayland      *bool
 	Enabled           *bool
 	Settings          *policy.Values
 	GroupIDs          *[]string
@@ -174,6 +182,15 @@ func (p *WorkspacePatch) apply(w *Workspace) {
 	if p.PersistentProfile != nil {
 		w.PersistentProfile = *p.PersistentProfile
 	}
+	if p.GPU != nil {
+		w.GPU = *p.GPU
+	}
+	if p.GPUDevice != nil {
+		w.GPUDevice = *p.GPUDevice
+	}
+	if p.ForceWayland != nil {
+		w.ForceWayland = *p.ForceWayland
+	}
 	if p.Enabled != nil {
 		w.Enabled = *p.Enabled
 	}
@@ -185,7 +202,7 @@ func (p *WorkspacePatch) apply(w *Workspace) {
 // NewWorkspaceDefaults are the defaults of a new workspace.
 func NewWorkspaceDefaults() Workspace {
 	return Workspace{Family: "custom", Categories: []string{}, CPUCores: 2, MemoryMB: 4096, ShmMB: 1024,
-		PidsLimit: 4096, Enabled: true, ImageStatus: "missing", Settings: policy.Values{}}
+		PidsLimit: 4096, GPU: "none", Enabled: true, ImageStatus: "missing", Settings: policy.Values{}}
 }
 
 func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspace, error) {
@@ -194,10 +211,12 @@ func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspa
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `insert into workspaces (name, description, image, registry_id, family, categories,
-			thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, enabled, settings)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
+			thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, gpu, gpu_device, force_wayland,
+			enabled, settings)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning id`,
 			w.Name, w.Description, w.Image, w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores,
-			w.MemoryMB, w.ShmMB, w.PidsLimit, w.PersistentProfile, w.Enabled, jsonb(w.Settings)).Scan(&id); err != nil {
+			w.MemoryMB, w.ShmMB, w.PidsLimit, w.PersistentProfile, w.GPU, w.GPUDevice, w.ForceWayland, w.Enabled,
+			jsonb(w.Settings)).Scan(&id); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {
@@ -228,10 +247,10 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, p WorkspacePatch
 		if _, err := tx.Exec(ctx, `update workspaces set name=$2, description=$3, image=$4, image_digest=$5, image_status=$6,
 			image_error=$7, pull_progress=$8, remote_digest=$9, registry_id=$10, family=$11, categories=$12, thumbnail_url=$13,
 			cpu_cores=$14, memory_mb=$15, shm_mb=$16, pids_limit=$17, persistent_profile=$18, enabled=$19, settings=$20,
-			updated_at=now() where id=$1`,
+			gpu=$21, gpu_device=$22, force_wayland=$23, updated_at=now() where id=$1`,
 			id, w.Name, w.Description, w.Image, w.ImageDigest, w.ImageStatus, w.ImageError, progress, w.RemoteDigest,
 			w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores, w.MemoryMB, w.ShmMB, w.PidsLimit,
-			w.PersistentProfile, w.Enabled, jsonb(w.Settings)); err != nil {
+			w.PersistentProfile, w.Enabled, jsonb(w.Settings), w.GPU, w.GPUDevice, w.ForceWayland); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {

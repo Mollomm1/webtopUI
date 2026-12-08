@@ -33,6 +33,15 @@ func TestBuiltinRegistry(t *testing.T) {
 		if !strings.HasPrefix(e.ThumbnailURL, "https://") {
 			t.Errorf("%s: thumbnail %q must be https", e.ID, e.ThumbnailURL)
 		}
+		switch e.Wayland {
+		case WaylandYes, WaylandNo, WaylandOnly:
+		case "":
+			if e.Family == "webtop" {
+				t.Errorf("%s: desktops must say whether they support Wayland", e.ID)
+			}
+		default:
+			t.Errorf("%s: wayland %q", e.ID, e.Wayland)
+		}
 		// Desktops are listed first.
 		if e.Family == "webtop" {
 			if i > 0 && !seenDesktop {
@@ -46,5 +55,15 @@ func TestBuiltinRegistry(t *testing.T) {
 	}
 	if _, ok := r.Get("no-such-entry"); ok {
 		t.Error("Get of an unknown id succeeded")
+	}
+	id1 := "webtop-ubuntu-mate"
+	if e, ok := r.ForImage(&id1, "lscr.io/linuxserver/webtop:ubuntu-mate"); !ok || e.Wayland != WaylandNo {
+		t.Errorf("ForImage(ubuntu-mate) = %v, %v", e, ok)
+	}
+	if _, ok := r.ForImage(&id1, "lscr.io/linuxserver/webtop:ubuntu-xfce"); ok {
+		t.Error("ForImage matched a workspace whose image was changed")
+	}
+	if _, ok := r.ForImage(nil, "lscr.io/linuxserver/webtop:ubuntu-mate"); ok {
+		t.Error("ForImage matched a custom workspace")
 	}
 }

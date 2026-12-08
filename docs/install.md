@@ -17,6 +17,7 @@ browser ──HTTPS──▶ webtopUI manager ──private network per session�
 | Host | Linux, amd64 or arm64 |
 | Docker | Engine **28 or newer** recommended (API 1.48). 20.10+ works; see [Docker < 28](#docker-older-than-28). Compose v2. |
 | DNS | Subdomain routing (default): a host name **and its wildcard**, e.g. `webtop.example.lan` and `*.webtop.example.lan`, pointing at the host. Path routing needs only the host name. |
+| GPU (optional) | Intel/AMD with a `/dev/dri` render node, or NVIDIA with driver 580+ and the NVIDIA Container Toolkit; see [GPU acceleration](#gpu-acceleration-and-wayland) |
 | Sizing | About 200 MiB RAM per idle XFCE session and 0.5–1 CPU core per session while streaming a mostly static desktop (video playback costs far more). Ten streamed sessions peaked at 2 GiB RAM on a 6-core, 8 GiB host; see [testing.md](testing.md). |
 
 ## Quick start
@@ -157,6 +158,9 @@ server {
   Selkies disabled. Administrators open features per workspace or group.
 - **Egress is not filtered yet**: sessions can reach the internet and your LAN
   like any container. Egress controls are planned for v0.4.
+- **GPUs are opt-in per workspace**: only render nodes (Intel/AMD) or the
+  NVIDIA devices the toolkit provides are passed in, never card nodes. See
+  [GPU acceleration](#gpu-acceleration-and-wayland).
 
 ## Persistent profiles
 
@@ -172,6 +176,47 @@ user can run **one session of that workspace at a time**. Launching it again
 offers to resume the running session, and a new one can start once the old
 one has shut down. Turning the option off does not delete the
 volumes; remove them with `docker volume rm` when no longer needed.
+
+## GPU acceleration and Wayland
+
+By default sessions render and encode video on the CPU. Each workspace's
+**Graphics** settings (admin console → Workspaces → edit) can give its
+sessions a GPU and force the Wayland display stack. Changes apply to sessions
+launched afterwards.
+
+| GPU | What sessions get | Host setup |
+|---|---|---|
+| None | CPU rendering and encoding | Nothing |
+| Intel / AMD | One DRI render node (default `/dev/dri/renderD128`) for OpenGL/Vulkan rendering and VA-API encoding. Rendering and encoding use the same node, so frames stay on the GPU. | A working kernel driver (`ls /dev/dri` shows `renderD128`, …). The render node's group needs read/write access, which is the default. |
+| NVIDIA | All GPUs, or the indexes/UUIDs you list (`0,1`), for rendering and NVENC encoding, plus `/dev/nvidia-modeset` when the host has it (Vulkan) | NVIDIA driver 580 or newer and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Then run `sudo nvidia-ctk runtime configure --runtime=docker` and restart Docker. Not supported by LinuxServer's Alpine-based images. |
+
+On a host with several GPUs, list them with `ls -l /dev/dri/by-path`
+(Intel/AMD) or `nvidia-smi -L` (NVIDIA) and set the workspace's *GPU device*.
+Sessions share a GPU; there is no per-GPU session limit yet.
+
+**Force Wayland** runs the desktop on Selkies' own Wayland compositor instead of
+X11 (Xvfb), with Xwayland for X11 applications (`PIXELFLUX_WAYLAND=true`). With
+a GPU, the compositor renders on it as well. The image has to support Wayland.
+For the built-in desktops, LinuxServer lists:
+
+- **Wayland on request:** every i3 flavor, Ubuntu XFCE, KDE and LXQt, Alpine and
+  Arch XFCE, Fedora KDE.
+- **Always Wayland:** Alpine KDE, Arch KDE.
+- **X11 only:** every MATE flavor, Debian and Fedora XFCE, Debian KDE. The
+  console warns when Force Wayland is on for one of these.
+
+For app images and custom images, see the image's documentation.
+
+The console also warns when a workspace asks for NVIDIA but Docker has no
+`nvidia` runtime, or uses an Alpine-based tag. A session that cannot get its GPU
+fails to launch with the reason, for example a render node that does not exist
+on the host.
+
+**Security.** A GPU widens what a session can reach on the host: its kernel
+driver is shared with every container that uses it. Sessions only ever get
+render nodes, never card nodes (no display control), and keep
+`no-new-privileges`, but give GPUs only to workspaces that need them. See
+[ADR 0012](adr/0012-gpu-acceleration.md).
 
 ## Backups
 

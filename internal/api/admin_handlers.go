@@ -10,6 +10,7 @@ import (
 	"webtopui/internal/auth"
 	"webtopui/internal/config"
 	"webtopui/internal/policy"
+	"webtopui/internal/runtime"
 	"webtopui/internal/sessions"
 	"webtopui/internal/store"
 )
@@ -410,6 +411,7 @@ func (a *API) workspaceJSON(r *http.Request, w *store.Workspace) (workspaceJSON,
 	if a.cfg.Routing.Mode == config.RoutingPath {
 		warn = append(warn, policy.PathRoutingWarning(sources...)...)
 	}
+	warn = append(warn, a.graphicsWarnings(r.Context(), w)...)
 	if warn == nil {
 		warn = []policy.Warning{}
 	}
@@ -526,6 +528,9 @@ type workspaceInput struct {
 	ShmMB             *int            `json:"shm_mb"`
 	PidsLimit         *int            `json:"pids_limit"`
 	PersistentProfile *bool           `json:"persistent_profile"`
+	GPU               *string         `json:"gpu"`
+	GPUDevice         *string         `json:"gpu_device"`
+	ForceWayland      *bool           `json:"force_wayland"`
 	Enabled           *bool           `json:"enabled"`
 	Settings          *map[string]any `json:"settings"`
 	GroupIDs          *[]string       `json:"group_ids"`
@@ -533,10 +538,12 @@ type workspaceInput struct {
 
 var imageRe = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
-func (in workspaceInput) patch(creating bool) (store.WorkspacePatch, map[string]string) {
+// patch validates in. cur is the workspace being updated (nil when creating).
+func (in workspaceInput) patch(cur *store.Workspace) (store.WorkspacePatch, map[string]string) {
+	creating := cur == nil
 	p := store.WorkspacePatch{Description: in.Description, Family: in.Family, CPUCores: in.CPUCores,
 		MemoryMB: in.MemoryMB, ShmMB: in.ShmMB, PidsLimit: in.PidsLimit, PersistentProfile: in.PersistentProfile,
-		Enabled: in.Enabled, GroupIDs: in.GroupIDs}
+		ForceWayland: in.ForceWayland, Enabled: in.Enabled, GroupIDs: in.GroupIDs}
 	f := map[string]string{}
 	if in.Name != nil {
 		n := strings.TrimSpace(*in.Name)
@@ -605,6 +612,29 @@ func (in workspaceInput) patch(creating bool) (store.WorkspacePatch, map[string]
 	if in.PidsLimit != nil && (*in.PidsLimit < 0 || (*in.PidsLimit > 0 && *in.PidsLimit < 128)) {
 		f["pids_limit"] = "must be 0 (unlimited) or at least 128"
 	}
+	if in.GPU != nil || in.GPUDevice != nil {
+		// The device is checked against the kind it ends up with.
+		kind, dev := runtime.GPUNone, ""
+		if cur != nil {
+			kind, dev = cur.GPU, cur.GPUDevice
+		}
+		if in.GPU != nil {
+			if *in.GPU != kind {
+				dev = "" // a device of another kind does not carry over
+			}
+			kind = *in.GPU
+		}
+		if in.GPUDevice != nil {
+			dev = *in.GPUDevice
+		}
+		if !runtime.ValidGPU(kind) {
+			f["gpu"] = "must be none, dri or nvidia"
+		} else if nd, err := runtime.NormalizeGPUDevice(kind, dev); err != nil {
+			f["gpu_device"] = err.Error()
+		} else {
+			p.GPU, p.GPUDevice = &kind, &nd
+		}
+	}
 	if in.Settings != nil {
 		v, errs := policy.Validate(policy.ScopeWorkspace, *in.Settings)
 		for k, e := range errs {
@@ -623,7 +653,7 @@ func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 	if !decode(w, r, &in) {
 		return
 	}
-	p, fields := in.patch(true)
+	p, fields := in.patch(nil)
 	if fields != nil {
 		writeFieldErrors(w, fields)
 		return
@@ -644,7 +674,8 @@ func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 	if pw, err := a.mgr.PullWorkspace(r.Context(), ws.ID); err == nil {
 		ws = pw
 	}
-	a.audit(r, c, "workspace.create", ws.Name, map[string]any{"image": ws.Image})
+	a.audit(r, c, "workspace.create", ws.Name, map[string]any{"image": ws.Image, "gpu": ws.GPU,
+		"gpu_device": ws.GPUDevice, "force_wayland": ws.ForceWayland})
 	a.writeWorkspace(w, r, http.StatusCreated, ws)
 }
 
@@ -662,12 +693,17 @@ func (a *API) updateWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 	if !decode(w, r, &in) {
 		return
 	}
-	p, fields := in.patch(false)
+	cur, err := a.st.GetWorkspace(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.storeError(w, err, "workspace")
+		return
+	}
+	p, fields := in.patch(cur)
 	if fields != nil {
 		writeFieldErrors(w, fields)
 		return
 	}
-	ws, imageChanged, err := a.st.UpdateWorkspace(r.Context(), r.PathValue("id"), p)
+	ws, imageChanged, err := a.st.UpdateWorkspace(r.Context(), cur.ID, p)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) && in.GroupIDs != nil {
 			writeFieldErrors(w, map[string]string{"group_ids": "unknown group or workspace"})
@@ -681,7 +717,12 @@ func (a *API) updateWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 			ws = pw
 		}
 	}
-	a.audit(r, c, "workspace.update", ws.Name, nil)
+	var data map[string]any
+	if in.GPU != nil || in.GPUDevice != nil || in.ForceWayland != nil {
+		// Device passthrough widens what a session can reach: record it.
+		data = map[string]any{"gpu": ws.GPU, "gpu_device": ws.GPUDevice, "force_wayland": ws.ForceWayland}
+	}
+	a.audit(r, c, "workspace.update", ws.Name, data)
 	a.writeWorkspace(w, r, http.StatusOK, ws)
 }
 

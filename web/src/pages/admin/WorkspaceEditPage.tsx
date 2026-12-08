@@ -1,4 +1,5 @@
 import { useNavigate, useParams } from '@tanstack/react-router';
+import { AlertTriangle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   useCreateWorkspace,
@@ -10,7 +11,7 @@ import {
   useWorkspaces,
 } from '@/api/admin';
 import { fieldError } from '@/api/errors';
-import type { ImageFamily, PolicyValues, Workspace, WorkspaceInput } from '@/api/types';
+import type { CompatWarning, GPUKind, ImageFamily, PolicyValues, Workspace, WorkspaceInput } from '@/api/types';
 import { BackLink } from '@/components/BackLink';
 import { ChipInput } from '@/components/ChipInput';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -29,6 +30,7 @@ import { Select } from '@/components/ui/select';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { GPU_OPTIONS, GRAPHICS_WARNING_LABELS, gpuOption } from '@/lib/graphics';
 import { toast } from '@/lib/toast';
 import { collectCategories } from '@/lib/utils';
 
@@ -54,7 +56,8 @@ export function WorkspaceEditPage() {
 function CompatWarnings({ workspace }: { workspace: Workspace }) {
   const defs = usePolicyDefinitions();
   if (!workspace.compat_warnings.length) return null;
-  const label = (key: string) => (key === '*' ? 'Image' : (defs.data?.find((d) => d.key === key)?.label ?? key));
+  const label = (key: string) =>
+    key === '*' ? 'Image' : (GRAPHICS_WARNING_LABELS[key] ?? defs.data?.find((d) => d.key === key)?.label ?? key);
   return (
     <div className="mb-6 flex flex-col gap-2" data-testid="compat-warnings">
       {workspace.compat_warnings.map((w) => (
@@ -98,6 +101,9 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
     pids_limit: String(workspace?.pids_limit ?? 0),
   });
   const [persistentProfile, setPersistentProfile] = useState(workspace?.persistent_profile ?? false);
+  const [gpu, setGpu] = useState<GPUKind>(workspace?.gpu ?? 'none');
+  const [gpuDevice, setGpuDevice] = useState(workspace?.gpu_device ?? '');
+  const [forceWayland, setForceWayland] = useState(workspace?.force_wayland ?? false);
   const [enabled, setEnabled] = useState(workspace?.enabled ?? true);
   // null = untouched; a new workspace then defaults to the system ("All Users") group.
   const [groupIds, setGroupIds] = useState<string[] | null>(workspace ? workspace.group_ids : null);
@@ -119,6 +125,9 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
       shm_mb: Number(numbers.shm_mb),
       pids_limit: Number(numbers.pids_limit),
       persistent_profile: persistentProfile,
+      gpu,
+      gpu_device: gpu === 'none' ? '' : gpuDevice.trim(),
+      force_wayland: forceWayland,
       enabled,
       group_ids: effectiveGroupIds,
       settings,
@@ -273,6 +282,21 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
           </CardContent>
         </Card>
 
+        <GraphicsCard
+          gpu={gpu}
+          onGpu={(kind) => {
+            // A render node means nothing to NVIDIA and vice versa.
+            if (kind !== gpu) setGpuDevice('');
+            setGpu(kind);
+          }}
+          device={gpuDevice}
+          onDevice={setGpuDevice}
+          forceWayland={forceWayland}
+          onForceWayland={setForceWayland}
+          errors={{ gpu: fieldError(err, 'gpu'), gpuDevice: fieldError(err, 'gpu_device') }}
+          warnings={workspace?.compat_warnings}
+        />
+
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
@@ -344,5 +368,94 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
         </Button>
       </FormFooter>
     </form>
+  );
+}
+
+function GraphicsCard({
+  gpu,
+  onGpu,
+  device,
+  onDevice,
+  forceWayland,
+  onForceWayland,
+  errors,
+  warnings = [],
+}: {
+  gpu: GPUKind;
+  onGpu: (kind: GPUKind) => void;
+  device: string;
+  onDevice: (device: string) => void;
+  forceWayland: boolean;
+  onForceWayland: (on: boolean) => void;
+  errors: { gpu?: string; gpuDevice?: string };
+  warnings?: CompatWarning[];
+}) {
+  const option = gpuOption(gpu);
+  const gpuWarnings = warnings.filter((w) => w.key === 'gpu').map((w) => w.message);
+  const waylandWarnings = warnings.filter((w) => w.key === 'force_wayland').map((w) => w.message);
+  return (
+    <Card data-testid="ws-graphics">
+      <CardHeader>
+        <CardTitle>Graphics</CardTitle>
+        <CardDescription>
+          GPU acceleration and display stack of each session. The GPU and its drivers must be set up on the Docker
+          host.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 sm:grid-cols-2">
+        <FormField label="GPU" htmlFor="ws-gpu" hint={option.hint} error={errors.gpu}>
+          <Select id="ws-gpu" value={gpu} onChange={(e) => onGpu(e.target.value as GPUKind)} data-testid="ws-gpu">
+            {GPU_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {gpu !== 'none' && (
+          <FormField label="GPU device" htmlFor="ws-gpu-device" hint={option.deviceHint} error={errors.gpuDevice}>
+            <Input
+              id="ws-gpu-device"
+              spellCheck={false}
+              autoCapitalize="none"
+              className="font-mono"
+              placeholder={option.devicePlaceholder}
+              value={device}
+              onChange={(e) => onDevice(e.target.value)}
+              data-testid="ws-gpu-device"
+            />
+          </FormField>
+        )}
+        <InlineWarnings messages={gpuWarnings} className="sm:col-span-2" />
+        <div className="flex flex-col gap-2 sm:col-span-2">
+          <SwitchField
+            label="Force Wayland"
+            description={
+              <>
+                Run the desktop on Selkies&apos; Wayland compositor instead of X11; X11 apps run through Xwayland. With
+                a GPU, the compositor renders on it too. Needs an image with Wayland support.
+              </>
+            }
+          >
+            <Switch checked={forceWayland} onCheckedChange={onForceWayland} data-testid="ws-force-wayland" />
+          </SwitchField>
+          <InlineWarnings messages={waylandWarnings} />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function InlineWarnings({ messages, className }: { messages: string[]; className?: string }) {
+  if (!messages.length) return null;
+  return (
+    <div className={className}>
+      {messages.map((m) => (
+        <p key={m} className="flex items-start gap-1 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+          {m}
+        </p>
+      ))}
+    </div>
   );
 }

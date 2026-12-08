@@ -107,7 +107,7 @@ All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md).
 - [ ] Exec hooks (`first_launch`, `go`, `assign`), launch forms, admin run-config override (validated)
 - [ ] Link workspaces, session banner, hide-from-dashboard
 - [ ] Network selection / restrict-to-network
-- [ ] GPU on a single host: `/dev/dri` and NVIDIA, GPU count per workspace, `DRINODE`/`DRI_NODE`
+- [x] GPU on a single host: `/dev/dri` and NVIDIA, GPU choice per workspace, `DRINODE`/`DRI_NODE`, optional forced Wayland ([ADR 0012](docs/adr/0012-gpu-acceleration.md); a per-GPU session limit comes with the Phase 4 scheduler)
 
 **DLP & UX**
 - [ ] Per-session watermark (username, IP, time) via generated PNG

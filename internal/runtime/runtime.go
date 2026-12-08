@@ -52,6 +52,10 @@ type Driver struct {
 	self string // manager container ID when running in Docker
 	mu   sync.Mutex
 	http *http.Client
+
+	infoMu     sync.Mutex
+	runtimes   map[string]bool // OCI runtimes Docker has (HasRuntime)
+	runtimesAt time.Time
 }
 
 func New(ctx context.Context, dc *docker.Client, opts Options, log *slog.Logger) (*Driver, error) {
@@ -143,7 +147,9 @@ type Spec struct {
 	ProfileVolume string
 	// NoNewPrivileges blocks setuid elevation (used when sudo is not allowed).
 	NoNewPrivileges bool
-	PolicyHash      string
+	// Graphics adds GPU devices. Its environment (Graphics.Env) belongs in Env.
+	Graphics   Graphics
+	PolicyHash string
 }
 
 // Instance is a created session container.
@@ -300,30 +306,40 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 		hc.Mounts = append(hc.Mounts, docker.Mount{Type: "volume", Source: s.ProfileVolume, Target: "/config"})
 	}
 
-	stop := 10
-	name := d.ContainerName(s.SessionID)
-	id, err := d.dc.ContainerCreate(ctx, name, docker.ContainerConfig{
-		Image:       s.Image,
-		Hostname:    "webtop",
-		Env:         env,
-		Labels:      labels,
-		StopTimeout: &stop,
-	}, hc, networkID)
-	if docker.IsConflict(err) {
-		// A container with this name survived a crashed launch; replace it.
-		if c, ierr := d.dc.ContainerInspect(ctx, name); ierr == nil {
-			_ = d.dc.ContainerRemove(ctx, c.ID)
-			id, err = d.dc.ContainerCreate(ctx, name, docker.ContainerConfig{
-				Image: s.Image, Hostname: "webtop", Env: env, Labels: labels, StopTimeout: &stop,
-			}, hc, networkID)
+	nvidiaRuntime := false
+	if s.Graphics.GPU == GPUNvidia {
+		if ok, err := d.HasRuntime(ctx, NvidiaRuntime); err == nil {
+			nvidiaRuntime = ok
 		}
 	}
+	optional := s.Graphics.Apply(&hc, nvidiaRuntime)
+
+	stop := 10
+	name := d.ContainerName(s.SessionID)
+	cfg := docker.ContainerConfig{Image: s.Image, Hostname: "webtop", Env: env, Labels: labels, StopTimeout: &stop}
+	id, err := d.create(ctx, name, cfg, hc, networkID)
 	if err != nil {
-		return nil, fmt.Errorf("create container: %w", err)
+		return nil, fmt.Errorf("create container: %w", s.Graphics.explain(err))
 	}
 	inst := &Instance{ContainerID: id, NetworkID: networkID}
-	if err := d.dc.ContainerStart(ctx, id); err != nil {
-		return inst, fmt.Errorf("start container: %w", err)
+	err = d.dc.ContainerStart(ctx, id)
+	// Docker checks devices only at start. A host without an optional device
+	// (see Graphics.Apply) gets the session without it.
+	for _, dev := range optional {
+		if !missingDevice(err, dev) {
+			continue
+		}
+		d.log.Warn("device not on the Docker host; starting the session without it", "session", s.SessionID, "device", dev)
+		_ = d.dc.ContainerRemove(ctx, id)
+		hc.Devices = withoutDevice(hc.Devices, dev)
+		if id, err = d.create(ctx, name, cfg, hc, networkID); err != nil {
+			return nil, fmt.Errorf("create container: %w", s.Graphics.explain(err))
+		}
+		inst.ContainerID = id
+		err = d.dc.ContainerStart(ctx, id)
+	}
+	if err != nil {
+		return inst, fmt.Errorf("start container: %w", s.Graphics.explain(err))
 	}
 	c, err := d.dc.ContainerInspect(ctx, id)
 	if err != nil {
@@ -338,6 +354,29 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 		return inst, errors.New("container has no address on its session network")
 	}
 	return inst, nil
+}
+
+// create creates a container, replacing one of the same name that survived a
+// crashed launch.
+func (d *Driver) create(ctx context.Context, name string, cfg docker.ContainerConfig, hc docker.HostConfig, networkID string) (string, error) {
+	id, err := d.dc.ContainerCreate(ctx, name, cfg, hc, networkID)
+	if docker.IsConflict(err) {
+		if c, ierr := d.dc.ContainerInspect(ctx, name); ierr == nil {
+			_ = d.dc.ContainerRemove(ctx, c.ID)
+			id, err = d.dc.ContainerCreate(ctx, name, cfg, hc, networkID)
+		}
+	}
+	return id, err
+}
+
+func withoutDevice(devs []docker.DeviceMapping, path string) []docker.DeviceMapping {
+	out := make([]docker.DeviceMapping, 0, len(devs))
+	for _, d := range devs {
+		if d.PathOnHost != path {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // Remove deletes the container (if any) and the session network.

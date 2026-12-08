@@ -186,6 +186,9 @@ type Info struct {
 	NCPU            int    `json:"NCPU"`
 	MemTotal        int64  `json:"MemTotal"`
 	Name            string `json:"Name"`
+	// Runtimes are the OCI runtimes registered with the daemon, by name
+	// ("runc", and "nvidia" once the NVIDIA Container Toolkit configured it).
+	Runtimes map[string]json.RawMessage `json:"Runtimes"`
 }
 
 func (c *Client) Info(ctx context.Context) (*Info, error) {
@@ -311,6 +314,28 @@ type HostConfig struct {
 	LogConfig      *LogConfig        `json:"LogConfig,omitempty"`
 	Init           *bool             `json:"Init,omitempty"`
 	ReadonlyRootfs bool              `json:"ReadonlyRootfs,omitempty"`
+	// Devices are host device nodes made available in the container (--device).
+	Devices []DeviceMapping `json:"Devices,omitempty"`
+	// DeviceRequests ask a device driver for devices (--gpus).
+	DeviceRequests []DeviceRequest `json:"DeviceRequests,omitempty"`
+	// Runtime is the OCI runtime ("" = the daemon's default).
+	Runtime string `json:"Runtime,omitempty"`
+}
+
+// DeviceMapping is one --device entry.
+type DeviceMapping struct {
+	PathOnHost        string `json:"PathOnHost"`
+	PathInContainer   string `json:"PathInContainer"`
+	CgroupPermissions string `json:"CgroupPermissions"`
+}
+
+// DeviceRequest is one --gpus entry. Count -1 means every device; DeviceIDs
+// and Count are mutually exclusive.
+type DeviceRequest struct {
+	Driver       string     `json:"Driver,omitempty"`
+	Count        int        `json:"Count,omitempty"`
+	DeviceIDs    []string   `json:"DeviceIDs,omitempty"`
+	Capabilities [][]string `json:"Capabilities"`
 }
 
 type LogConfig struct {
