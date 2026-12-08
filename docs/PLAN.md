@@ -126,7 +126,7 @@ Priority: **M** = must for parity, **S** = should, **C** = could. Phase numbers 
 | Stop / start (keep container fs) and pause / resume | `docker stop/start`, `docker pause/unpause` | M | 2 |
 | Max sessions per user | Group setting | M | 1 |
 | Session time limit, keepalive interval/expiration, expiration action (delete/stop/pause) | Manager reaper and gateway activity tracking | M | 1 (basic), 2 (actions) |
-| Idle disconnect | Gateway measures stream activity. Spike S6 finds a true input-idle signal. | S | 2 |
+| Idle disconnect | The gateway classifies client input on the desktop WebSocket (spike S6, ADR 0016). | S | 2 |
 | Session sharing (view-only / full control) | Selkies secure mode: the gateway mints per-participant tokens (`controller` / `viewer`) and can revoke them | M | 2 |
 | Admin shadowing | Admin gets a viewer (or controller) token for any session | S | 2 |
 | Session staging (pre-warmed pool) | Pool of generic containers; assigned on request; same incompatibilities as Kasm (no per-user mounts) | S | 4 |
@@ -447,9 +447,9 @@ The Kasm shim (`/api/public/request_kasm`, `get_kasm_status`, `destroy_kasm`, `k
 | R2 | Resource cost: Selkies with software encoding is CPU-heavy. | Benchmark sessions per core; GPU encode path; document sizing |
 | R3 | Multi-host stream relay adds latency. | Benchmark relay vs. direct overlay (WireGuard mesh) in Phase 4 |
 
-Results are in [spikes/README.md](spikes/README.md). S1, S3 and S4 are done;
-S2, S5, S6 and S7 are deferred to the phases that need them (sharing,
-recording, idle disconnect, path-mode hardening).
+Results are in [spikes/README.md](spikes/README.md). S1 to S4 and S6 are
+done (S2, the S4 lifecycle part and S6 in Phase 2). S5 and S7 are deferred to
+the phases that need them (recording, path-mode hardening).
 
 ---
 

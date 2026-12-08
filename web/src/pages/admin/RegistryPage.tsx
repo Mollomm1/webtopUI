@@ -17,6 +17,7 @@ import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/lib/toast';
+import { useCan } from '@/lib/auth';
 import { collectCategories, matchesSearch } from '@/lib/utils';
 
 const FAMILY_LABELS: Record<ImageFamily, string> = { webtop: 'Desktops', app: 'Apps', custom: 'Other' };
@@ -48,6 +49,7 @@ function RegistryCard({
   onInstallForGroups: () => void;
 }) {
   const installedId = entry.installed_workspace_id;
+  const canInstall = useCan()('workspaces.manage');
   return (
     <Card data-testid="registry-item" data-registry-id={entry.id} data-installed={!!installedId} className="h-full">
       <div className="flex gap-4 p-4">
@@ -98,7 +100,7 @@ function RegistryCard({
               Manage
             </Link>
           </>
-        ) : (
+        ) : !canInstall ? null : (
           <>
             <Button
               size="sm"

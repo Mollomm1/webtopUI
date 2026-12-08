@@ -42,10 +42,20 @@ WEBTOPUI_E2E_PASSWORD='<admin password>' npx playwright test
 | `WEBTOPUI_E2E_LOAD` | *(off)* | Number of sessions for `tests/load.spec.ts` |
 | `WEBTOPUI_E2E_LOAD_HOLD` | `120` | Seconds the load test holds all streams |
 
-The suite changes the workspace's clipboard policy, turns its persistent
-profile on for one test (and back off if it was off), deletes the admin's
-sessions before it starts, and creates (then deletes) temporary users.
-**Do not point it at a production install.**
+The suite changes the workspace's clipboard policy, sets its profile mode to
+*enforced* for one test (and back afterwards), deletes the admin's sessions
+before it starts, and creates (then deletes) temporary users, a temporary
+group that allows sharing, and an API key, which it revokes. **Do not point
+it at a production install.**
+
+| File | Covers |
+|---|---|
+| `tests/session.spec.ts` | Phase 1 exit criterion: install, launch, stream, policy lock, resume from a second device, delete; isolation between users; one session per persistent profile |
+| `tests/teams.spec.ts` | Phase 2: sharing with a second user and a guest link, then revocation (including the desktops' audit events); TOTP, security key (Chromium virtual authenticator) and recovery-code sign-in; an API key launching, opening and destroying a session for a user; idle disconnect (takes about 1.5 min) |
+| `tests/load.spec.ts` | The load test below (skipped unless `WEBTOPUI_E2E_LOAD` is set) |
+
+`teams.spec.ts` needs the workspace that `session.spec.ts` installs; run the
+whole suite, or `session.spec.ts` once first.
 
 Tests run serially (one Selkies session per user at a time is the normal
 case, and a second browser on the same session takes over its stream). The

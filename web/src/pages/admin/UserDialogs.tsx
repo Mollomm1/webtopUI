@@ -2,9 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { useCreateUser, useResetUserPassword, useUpdateUser } from '@/api/admin';
 import { useInfo } from '@/api/auth';
 import { fieldError } from '@/api/errors';
-import type { Group, Role, User } from '@/api/types';
+import type { Group, User, UserRole } from '@/api/types';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { FormField, SwitchField } from '@/components/FormField';
+import { fromPairs, KeyValueEditor, toPairs, type KeyValuePair } from '@/components/KeyValueEditor';
 import { MultiSelect, type MultiSelectOption } from '@/components/MultiSelect';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -26,12 +27,39 @@ function usePasswordMinLength() {
   return useInfo().data?.password_min_length ?? 0;
 }
 
-function RoleSelect({ id, value, onChange }: { id: string; value: Role; onChange: (r: Role) => void }) {
+function RoleSelect({ id, value, onChange }: { id: string; value: UserRole; onChange: (r: UserRole) => void }) {
   return (
-    <Select id={id} value={value} onChange={(e) => onChange(e.target.value as Role)} data-testid="user-role">
+    <Select id={id} value={value} onChange={(e) => onChange(e.target.value as UserRole)} data-testid="user-role">
       <option value="user">User</option>
       <option value="admin">Administrator</option>
     </Select>
+  );
+}
+
+function AttributesField({
+  value,
+  onChange,
+  error,
+}: {
+  value: KeyValuePair[];
+  onChange: (v: KeyValuePair[]) => void;
+  error?: string;
+}) {
+  return (
+    <FormField
+      label="Attributes"
+      hint="Free-form values usable as {attr:NAME} in mappings. SSO and LDAP logins may overwrite mapped attributes."
+      error={error}
+    >
+      <KeyValueEditor
+        value={value}
+        onChange={onChange}
+        keyPlaceholder="Name"
+        valuePlaceholder="Value"
+        addLabel="Add attribute"
+        data-testid="user-attributes"
+      />
+    </FormField>
   );
 }
 
@@ -64,9 +92,10 @@ function CreateUserForm({ groups, onDone }: { groups: Group[]; onDone: () => voi
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<Role>('user');
+  const [role, setRole] = useState<UserRole>('user');
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [mustChange, setMustChange] = useState(true);
+  const [attributes, setAttributes] = useState<KeyValuePair[]>([]);
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -79,6 +108,7 @@ function CreateUserForm({ groups, onDone }: { groups: Group[]; onDone: () => voi
         role,
         must_change_password: mustChange,
         group_ids: groupIds,
+        attributes: fromPairs(attributes),
       },
       {
         onSuccess: (u) => {
@@ -153,6 +183,7 @@ function CreateUserForm({ groups, onDone }: { groups: Group[]; onDone: () => voi
       <FormField label="Groups" error={fieldError(err, 'group_ids')}>
         <MultiSelect options={groupOptions(groups, true)} value={groupIds} onChange={setGroupIds} data-testid="user-groups" />
       </FormField>
+      <AttributesField value={attributes} onChange={setAttributes} error={fieldError(err, 'attributes')} />
       <ErrorAlert error={err} />
       <DialogFooter className="mt-2">
         <Button variant="outline" onClick={onDone}>
@@ -197,10 +228,11 @@ function EditUserForm({ user, groups, isSelf, onDone }: { user: User; groups: Gr
   const update = useUpdateUser();
   const [displayName, setDisplayName] = useState(user.display_name);
   const [email, setEmail] = useState(user.email);
-  const [role, setRole] = useState<Role>(user.role);
+  const [role, setRole] = useState<UserRole>(user.role);
   const [disabled, setDisabled] = useState(user.disabled);
   const [mustChange, setMustChange] = useState(user.must_change_password);
   const [groupIds, setGroupIds] = useState<string[]>(user.group_ids);
+  const [attributes, setAttributes] = useState<KeyValuePair[]>(() => toPairs(user.attributes));
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -214,6 +246,7 @@ function EditUserForm({ user, groups, isSelf, onDone }: { user: User; groups: Gr
           disabled,
           must_change_password: mustChange,
           group_ids: groupIds,
+          attributes: fromPairs(attributes),
         },
       },
       {
@@ -257,12 +290,15 @@ function EditUserForm({ user, groups, isSelf, onDone }: { user: User; groups: Gr
       <SwitchField label="Disabled" description={isSelf ? 'You cannot disable yourself.' : 'Disabled users cannot sign in.'}>
         <Switch checked={disabled} onCheckedChange={setDisabled} disabled={isSelf} data-testid="user-disabled" />
       </SwitchField>
-      <SwitchField label="Must change password" description="Ask for a new password at next sign-in.">
-        <Switch checked={mustChange} onCheckedChange={setMustChange} data-testid="user-must-change" />
-      </SwitchField>
+      {user.realm === 'local' && (
+        <SwitchField label="Must change password" description="Ask for a new password at next sign-in.">
+          <Switch checked={mustChange} onCheckedChange={setMustChange} data-testid="user-must-change" />
+        </SwitchField>
+      )}
       <FormField label="Groups" error={fieldError(err, 'group_ids')}>
         <MultiSelect options={groupOptions(groups, false)} value={groupIds} onChange={setGroupIds} data-testid="user-groups" />
       </FormField>
+      <AttributesField value={attributes} onChange={setAttributes} error={fieldError(err, 'attributes')} />
       <ErrorAlert error={err} />
       <DialogFooter className="mt-2">
         <Button variant="outline" onClick={onDone}>

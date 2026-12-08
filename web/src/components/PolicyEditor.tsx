@@ -118,7 +118,10 @@ function initialValue(def: PolicyDefinition, inherited: PolicyValue): PolicyValu
 export function formatPolicyValue(def: PolicyDefinition, v: PolicyValue | undefined): string {
   if (v === undefined || v === null) return '—';
   if (def.type === 'bool') return v === true ? 'On' : 'Off';
-  if (def.type === 'int') return def.unit ? `${v} ${def.unit}` : String(v);
+  if (def.type === 'int') {
+    if (v === 0 && def.zero_label) return def.zero_label;
+    return def.unit ? `${v} ${def.unit}` : String(v);
+  }
   return String(v);
 }
 
@@ -230,6 +233,7 @@ function PolicyControl({
           min={def.min}
           max={def.max}
           unit={def.unit}
+          zeroLabel={def.zero_label}
           disabled={disabled}
           onChange={onChange}
           testId={testId}
@@ -278,6 +282,7 @@ function IntInput({
   min,
   max,
   unit,
+  zeroLabel,
   disabled,
   onChange,
   testId,
@@ -287,6 +292,8 @@ function IntInput({
   min?: number;
   max?: number;
   unit?: string;
+  /** When set, 0 is allowed besides min..max and means this (e.g. "No limit"). */
+  zeroLabel?: string;
   disabled: boolean;
   onChange: (v: number) => void;
   testId: string;
@@ -297,8 +304,9 @@ function IntInput({
     setSynced(value);
     setText(String(value));
   }
-  const outOfRange = (min !== undefined && value < min) || (max !== undefined && value > max);
-  const range =
+  const isZeroLabel = !!zeroLabel && value === 0;
+  const outOfRange = !isZeroLabel && ((min !== undefined && value < min) || (max !== undefined && value > max));
+  const baseRange =
     min !== undefined && max !== undefined
       ? `${min}–${max}`
       : min !== undefined
@@ -306,6 +314,7 @@ function IntInput({
         : max !== undefined
           ? `≤ ${max}`
           : undefined;
+  const range = baseRange && zeroLabel ? `${baseRange}, or 0 (${zeroLabel})` : baseRange;
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -315,7 +324,7 @@ function IntInput({
           type="number"
           inputMode="numeric"
           step={1}
-          min={min}
+          min={zeroLabel ? Math.min(0, min ?? 0) : min}
           max={max}
           value={text}
           disabled={disabled}
@@ -332,6 +341,7 @@ function IntInput({
         />
         {unit && <span className="w-14 text-xs text-muted-foreground">{unit}</span>}
       </div>
+      {isZeroLabel && <span className="text-xs text-muted-foreground">{zeroLabel}</span>}
       {!disabled && outOfRange && range && <span className="text-xs text-destructive">Allowed: {range}</span>}
     </div>
   );

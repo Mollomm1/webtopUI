@@ -21,8 +21,16 @@ export function setUnauthorizedHandler(fn: () => void): void {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-// On these endpoints 401 means "wrong credentials", not "signed out".
-const CREDENTIAL_PATHS = new Set(['/auth/login', '/auth/password', '/setup']);
+// On these endpoints 401 means "wrong credentials" (or "log in first"), not "signed out".
+const CREDENTIAL_PATHS = new Set([
+  '/auth/login',
+  '/auth/mfa',
+  '/auth/password',
+  '/setup',
+  '/shares/redeem',
+  '/account/mfa/totp/enable',
+  '/account/mfa/totp/disable',
+]);
 
 const authMiddleware: Middleware = {
   onRequest({ request }) {

@@ -11,20 +11,28 @@ import (
 	"webtopui/internal/policy"
 )
 
-// Session states (PLAN §6.3; pause/stop arrive in Phase 2).
+// Session states (PLAN §6.3).
 const (
 	StateRequested   = "requested"
 	StatePulling     = "pulling"
 	StateCreating    = "creating"
 	StateStarting    = "starting"
 	StateReady       = "ready"
+	StateStopping    = "stopping"
+	StateStopped     = "stopped"
+	StatePaused      = "paused"
 	StateTerminating = "terminating"
 	StateTerminated  = "terminated"
 	StateError       = "error"
 )
 
-// RunningStates count toward max_sessions_per_user and own a container.
-var RunningStates = []string{StateRequested, StatePulling, StateCreating, StateStarting, StateReady}
+// LaunchStates are the states of a launch in progress.
+var LaunchStates = []string{StateRequested, StatePulling, StateCreating, StateStarting}
+
+// RunningStates count toward max_sessions_per_user and own a container
+// (stopped and paused sessions keep theirs).
+var RunningStates = []string{StateRequested, StatePulling, StateCreating, StateStarting, StateReady,
+	StateStopping, StateStopped, StatePaused}
 
 // ErrLimit is returned when a user already runs max_sessions_per_user sessions.
 var ErrLimit = errors.New("session limit reached")
@@ -68,7 +76,21 @@ type Session struct {
 	LastActivityAt   time.Time
 	EndedAt          *time.Time
 	EndReason        *string
+
+	MasterTokenEnc []byte
+	OwnerTokenEnc  []byte
+	LaunchIP       string
+	ProfileVolume  string
+	Network        *string
+	LaunchValues   map[string]string
+	Banner         Banner
+	HooksDone      bool
+	PausedAt       *time.Time
+	StoppedAt      *time.Time
 }
+
+// Secure reports whether the session runs in Selkies secure mode (Phase 2+).
+func (s *Session) Secure() bool { return s.MasterTokenEnc != nil }
 
 // Running reports whether the session owns (or is about to own) a container.
 func (s *Session) Running() bool {
@@ -100,20 +122,24 @@ func (s *Session) ExpiresAt(connected bool) *time.Time {
 const sessCols = `s.id, s.user_id, coalesce(u.username, ''), s.workspace_id, s.workspace_name, s.thumbnail_url, s.state,
 	s.error, s.image, s.container_id, s.network_id, s.container_ip, s.auth_user, s.auth_secret_enc, s.resolved_policy,
 	s.language, s.timezone, s.keepalive_seconds, s.time_limit_seconds, s.created_at, s.ready_at, s.last_activity_at,
-	s.ended_at, s.end_reason`
+	s.ended_at, s.end_reason, s.master_token_enc, s.owner_token_enc, s.launch_ip, s.profile_volume, s.network,
+	s.launch_values, s.banner, s.hooks_done, s.paused_at, s.stopped_at`
 
 const sessFrom = ` from sessions s left join users u on u.id = s.user_id`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
-	var pol []byte
+	var pol, lv, banner []byte
 	err := r.Scan(&s.ID, &s.UserID, &s.Username, &s.WorkspaceID, &s.WorkspaceName, &s.ThumbnailURL, &s.State,
 		&s.Error, &s.Image, &s.ContainerID, &s.NetworkID, &s.ContainerIP, &s.AuthUser, &s.AuthSecretEnc, &pol,
 		&s.Language, &s.Timezone, &s.KeepaliveSeconds, &s.TimeLimitSeconds, &s.CreatedAt, &s.ReadyAt,
-		&s.LastActivityAt, &s.EndedAt, &s.EndReason)
+		&s.LastActivityAt, &s.EndedAt, &s.EndReason, &s.MasterTokenEnc, &s.OwnerTokenEnc, &s.LaunchIP, &s.ProfileVolume,
+		&s.Network, &lv, &banner, &s.HooksDone, &s.PausedAt, &s.StoppedAt)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	s.LaunchValues = decodeStringMap(lv)
+	_ = json.Unmarshal(banner, &s.Banner)
 	m := map[string]any{}
 	_ = json.Unmarshal(pol, &m)
 	s.ResolvedPolicy = policy.SanitizeKnown(m)
@@ -150,10 +176,10 @@ func (s *Store) CreateSession(ctx context.Context, sess *Session, max int, exclu
 			sess.UserID, RunningStates).Scan(&n); err != nil {
 			return err
 		}
-		if exclusiveProfile && sess.WorkspaceID != nil {
+		if exclusiveProfile && sess.ProfileVolume != "" {
 			var other string
-			err := tx.QueryRow(ctx, `select id from sessions where user_id=$1 and workspace_id=$2 and state = any($3)
-				order by created_at limit 1`, sess.UserID, *sess.WorkspaceID, profileStates).Scan(&other)
+			err := tx.QueryRow(ctx, `select id from sessions where profile_volume=$1 and state = any($2)
+				order by created_at limit 1`, sess.ProfileVolume, profileStates).Scan(&other)
 			if err == nil {
 				return &ProfileInUseError{SessionID: other}
 			}
@@ -164,12 +190,19 @@ func (s *Store) CreateSession(ctx context.Context, sess *Session, max int, exclu
 		if max > 0 && n >= max {
 			return ErrLimit
 		}
+		lv := sess.LaunchValues
+		if lv == nil {
+			lv = map[string]string{}
+		}
 		return tx.QueryRow(ctx, `insert into sessions (id, user_id, workspace_id, workspace_name, thumbnail_url, state,
-			image, auth_user, auth_secret_enc, resolved_policy, language, timezone, keepalive_seconds, time_limit_seconds)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning created_at, last_activity_at`,
+			image, auth_user, auth_secret_enc, resolved_policy, language, timezone, keepalive_seconds, time_limit_seconds,
+			master_token_enc, owner_token_enc, launch_ip, profile_volume, network, launch_values, banner)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			returning created_at, last_activity_at`,
 			sess.ID, sess.UserID, sess.WorkspaceID, sess.WorkspaceName, sess.ThumbnailURL, sess.State, sess.Image,
 			sess.AuthUser, sess.AuthSecretEnc, jsonb(sess.ResolvedPolicy), sess.Language, sess.Timezone,
-			sess.KeepaliveSeconds, sess.TimeLimitSeconds).Scan(&sess.CreatedAt, &sess.LastActivityAt)
+			sess.KeepaliveSeconds, sess.TimeLimitSeconds, sess.MasterTokenEnc, sess.OwnerTokenEnc, sess.LaunchIP,
+			sess.ProfileVolume, sess.Network, jsonb(lv), jsonb(sess.Banner)).Scan(&sess.CreatedAt, &sess.LastActivityAt)
 	}))
 }
 
@@ -224,18 +257,49 @@ func (s *Store) SetSessionContainer(ctx context.Context, id string, containerID,
 
 // MarkReady moves a starting session to ready.
 func (s *Store) MarkReady(ctx context.Context, id string) (bool, error) {
-	ct, err := s.pool.Exec(ctx, `update sessions set state='ready', ready_at=now(), last_activity_at=now(), error=null
-		where id=$1 and state='starting'`, id)
+	ct, err := s.pool.Exec(ctx, `update sessions set state='ready', ready_at=coalesce(ready_at, now()), last_activity_at=now(),
+		error=null, stopped_at=null where id=$1 and state='starting'`, id)
 	if err != nil {
 		return false, err
 	}
 	return ct.RowsAffected() > 0, nil
 }
 
-// MarkTerminated records the end of a session.
+// MarkTerminated records the end of a session; its shares end with it.
 func (s *Store) MarkTerminated(ctx context.Context, id, reason string) error {
 	_, err := s.pool.Exec(ctx, `update sessions set state='terminated', ended_at=now(),
 		end_reason=coalesce(end_reason, $2), container_ip=null where id=$1`, id, reason)
+	if err == nil {
+		_, err = s.pool.Exec(ctx, `update session_participants set revoked_at=now() where session_id=$1 and revoked_at is null`, id)
+	}
+	return err
+}
+
+// MarkStopped records a stopped container.
+func (s *Store) MarkStopped(ctx context.Context, id string) (bool, error) {
+	ct, err := s.pool.Exec(ctx, `update sessions set state='stopped', stopped_at=now(), error=null where id=$1 and state='stopping'`, id)
+	if err != nil {
+		return false, err
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// SetPaused moves ready → paused (paused=true) or paused → ready.
+func (s *Store) SetPaused(ctx context.Context, id string, paused bool) (bool, error) {
+	q := `update sessions set state='paused', paused_at=now() where id=$1 and state='ready'`
+	if !paused {
+		q = `update sessions set state='ready', paused_at=null, last_activity_at=now() where id=$1 and state='paused'`
+	}
+	ct, err := s.pool.Exec(ctx, q, id)
+	if err != nil {
+		return false, err
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// MarkHooksDone records that first_launch/assign ran.
+func (s *Store) MarkHooksDone(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `update sessions set hooks_done=true where id=$1`, id)
 	return err
 }
 
@@ -252,4 +316,12 @@ func (s *Store) TouchActivity(ctx context.Context, ids []string) error {
 	}
 	_, err := s.pool.Exec(ctx, `update sessions set last_activity_at=now() where id = any($1) and state='ready'`, ids)
 	return err
+}
+
+// ProfileInUse reports whether a session that may still mount volume exists.
+func (s *Store) ProfileInUse(ctx context.Context, volume string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `select exists(select 1 from sessions where profile_volume=$1 and state = any($2))`,
+		volume, profileStates).Scan(&ok)
+	return ok, mapErr(err)
 }

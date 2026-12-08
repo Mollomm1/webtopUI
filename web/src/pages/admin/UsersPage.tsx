@@ -1,6 +1,6 @@
-import { KeyRound, LockOpen, Pencil, Search, Trash2, UserPlus } from 'lucide-react';
+import { KeyRound, LockOpen, Pencil, Search, ShieldOff, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
-import { useDeleteUser, useGroups, useUnlockUser, useUsers } from '@/api/admin';
+import { useDeleteUser, useGroups, useResetUserMfa, useUnlockUser, useUsers } from '@/api/admin';
 import type { User } from '@/api/types';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useCan } from '@/lib/auth';
 import { toast } from '@/lib/toast';
 import { useNow } from '@/lib/useNow';
 import { formatDateTime, formatRelative, matchesSearch } from '@/lib/utils';
@@ -40,12 +40,37 @@ function UserStatus({ user }: { user: User }) {
   return <div className="flex flex-wrap gap-1">{badges}</div>;
 }
 
+const REALM_LABELS: Record<User['realm'], string> = { local: 'Local', oidc: 'OIDC', saml: 'SAML', ldap: 'LDAP' };
+
+function RealmBadge({ user }: { user: User }) {
+  if (user.realm === 'local') return null;
+  return (
+    <Badge variant="outline" title={user.provider_name ?? undefined} data-testid="user-realm">
+      {user.provider_name || REALM_LABELS[user.realm]}
+    </Badge>
+  );
+}
+
+function MfaCell({ user }: { user: User }) {
+  const { totp, webauthn } = user.mfa;
+  if (!totp && webauthn === 0) return <span className="text-xs text-muted-foreground">Off</span>;
+  return (
+    <div className="flex flex-wrap gap-1" data-testid="user-mfa">
+      {totp && <Badge variant="success">App</Badge>}
+      {webauthn > 0 && <Badge variant="success">{webauthn === 1 ? '1 key' : `${webauthn} keys`}</Badge>}
+    </div>
+  );
+}
+
 export function UsersPage() {
   const users = useUsers();
   const groups = useGroups();
   const { me } = useAuth();
   const unlock = useUnlockUser();
   const del = useDeleteUser();
+  const resetMfa = useResetUserMfa();
+  const canManage = useCan()('users.manage');
+  const [resettingMfa, setResettingMfa] = useState<User | null>(null);
   const now = useNow(60_000);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -63,12 +88,14 @@ export function UsersPage() {
     <div>
       <PageHeader
         title="Users"
-        description="Local accounts, their roles and group memberships."
+        description="Accounts, their roles and group memberships. SSO and LDAP users appear after their first sign-in."
         actions={
-          <Button onClick={() => setCreating(true)} data-testid="user-create">
-            <UserPlus aria-hidden />
-            New user
-          </Button>
+          canManage && (
+            <Button onClick={() => setCreating(true)} data-testid="user-create">
+              <UserPlus aria-hidden />
+              New user
+            </Button>
+          )
         }
       />
       <div className="relative mb-4 max-w-xs">
@@ -90,25 +117,29 @@ export function UsersPage() {
             <TableHead>Display name</TableHead>
             <TableHead>Role</TableHead>
             <TableHead>Groups</TableHead>
+            <TableHead>2FA</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Last login</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
+            {canManage && <TableHead className="text-right">Actions</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
           {users.isPending && (
-            <TableEmpty colSpan={7}>
+            <TableEmpty colSpan={8}>
               <Spinner label="Loading users…" />
             </TableEmpty>
           )}
-          {users.data && list.length === 0 && <TableEmpty colSpan={7}>No users found.</TableEmpty>}
+          {users.data && list.length === 0 && <TableEmpty colSpan={8}>No users found.</TableEmpty>}
           {list.map((u) => {
             const isSelf = u.id === me.user.id;
             return (
               <TableRow key={u.id} data-testid="row" data-id={u.id} data-username={u.username}>
                 <TableCell className="font-medium">
-                  {u.username}
-                  {isSelf && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {u.username}
+                    {isSelf && <span className="text-xs text-muted-foreground">(you)</span>}
+                    <RealmBadge user={u} />
+                  </div>
                   {u.email && <div className="text-xs font-normal text-muted-foreground">{u.email}</div>}
                 </TableCell>
                 <TableCell>{u.display_name || <span className="text-muted-foreground">—</span>}</TableCell>
@@ -126,61 +157,80 @@ export function UsersPage() {
                   </div>
                 </TableCell>
                 <TableCell>
+                  <MfaCell user={u} />
+                </TableCell>
+                <TableCell>
                   <UserStatus user={u} />
                 </TableCell>
                 <TableCell className="whitespace-nowrap" title={formatDateTime(u.last_login_at)}>
                   {u.last_login_at ? formatRelative(u.last_login_at, now) : <span className="text-muted-foreground">Never</span>}
                 </TableCell>
-                <TableCell>
-                  <div className="flex justify-end gap-1">
-                    {u.locked && (
+                {canManage && (
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      {u.locked && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={unlock.isPending && unlock.variables === u.id}
+                          onClick={() =>
+                            unlock.mutate(u.id, { onSuccess: () => toast.success(`${u.username} unlocked.`) })
+                          }
+                          data-testid="user-unlock"
+                        >
+                          {!(unlock.isPending && unlock.variables === u.id) && <LockOpen aria-hidden />}
+                          Unlock
+                        </Button>
+                      )}
                       <Button
-                        size="sm"
-                        variant="outline"
-                        loading={unlock.isPending && unlock.variables === u.id}
-                        onClick={() =>
-                          unlock.mutate(u.id, { onSuccess: () => toast.success(`${u.username} unlocked.`) })
-                        }
-                        data-testid="user-unlock"
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={() => setEditing(u)}
+                        title="Edit"
+                        aria-label={`Edit ${u.username}`}
+                        data-testid="user-edit"
                       >
-                        {!(unlock.isPending && unlock.variables === u.id) && <LockOpen aria-hidden />}
-                        Unlock
+                        <Pencil />
                       </Button>
-                    )}
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => setEditing(u)}
-                      title="Edit"
-                      aria-label={`Edit ${u.username}`}
-                      data-testid="user-edit"
-                    >
-                      <Pencil />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => setResetting(u)}
-                      title="Reset password"
-                      aria-label={`Reset password of ${u.username}`}
-                      data-testid="user-reset-password"
-                    >
-                      <KeyRound />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      disabled={isSelf}
-                      onClick={() => setDeleting(u)}
-                      title={isSelf ? 'You cannot delete yourself' : 'Delete'}
-                      aria-label={`Delete ${u.username}`}
-                      data-testid="user-delete"
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                </TableCell>
+                      {u.realm === 'local' && (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={() => setResetting(u)}
+                          title="Reset password"
+                          aria-label={`Reset password of ${u.username}`}
+                          data-testid="user-reset-password"
+                        >
+                          <KeyRound />
+                        </Button>
+                      )}
+                      {(u.mfa.totp || u.mfa.webauthn > 0) && (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={() => setResettingMfa(u)}
+                          title="Reset 2FA"
+                          aria-label={`Reset two-factor authentication of ${u.username}`}
+                          data-testid="user-reset-mfa"
+                        >
+                          <ShieldOff />
+                        </Button>
+                      )}
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={isSelf}
+                        onClick={() => setDeleting(u)}
+                        title={isSelf ? 'You cannot delete yourself' : 'Delete'}
+                        aria-label={`Delete ${u.username}`}
+                        data-testid="user-delete"
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}
@@ -195,6 +245,18 @@ export function UsersPage() {
         isSelf={editing?.id === me.user.id}
       />
       <ResetPasswordDialog user={resetting} onOpenChange={(o) => !o && setResetting(null)} />
+      <ConfirmDialog
+        open={!!resettingMfa}
+        onOpenChange={(o) => !o && setResettingMfa(null)}
+        title={`Reset two-factor authentication of ${resettingMfa?.username ?? 'user'}?`}
+        description="Their authenticator app, security keys and recovery codes are removed and they are signed out. If 2FA is required, they set it up again at the next sign-in."
+        confirmLabel="Reset 2FA"
+        onConfirm={async () => {
+          if (!resettingMfa) return;
+          await resetMfa.mutateAsync(resettingMfa.id);
+          toast.success(`Two-factor authentication of ${resettingMfa.username} reset.`);
+        }}
+      />
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}

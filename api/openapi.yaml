@@ -1,34 +1,92 @@
 openapi: 3.1.0
 info:
   title: webtopUI API
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    REST API of the webtopUI manager. The dashboard SPA uses the same API.
+    REST API of the webtopUI manager. The dashboard SPA uses the same API, so
+    everything the dashboard can do can be automated. All bodies are JSON and all
+    times are RFC 3339 strings.
 
-    Authentication (v0.1): a session cookie set by `POST /auth/login`.
-    Every state-changing request (POST, PUT, PATCH, DELETE) must also send the
-    `X-CSRF-Token` header with the `csrf_token` returned by `/auth/login`,
-    `/auth/me` or `/setup`. Requests whose `Origin` is not the dashboard origin are
-    rejected.
+    ## Authentication
 
-    Admin endpoints live under `/admin/*` and require the `admin` role.
+    There are two ways to call the API:
+
+    1. **Dashboard login (cookie).** `POST /auth/login` (or an SSO login) sets a
+       session cookie. Every state-changing request (POST, PUT, PATCH, DELETE)
+       must also send the `X-CSRF-Token` header with the `csrf_token` returned
+       by `/auth/login`, `/auth/mfa`, `/auth/me` or `/setup`. Requests whose
+       `Origin` is not the dashboard origin are rejected. When the account has a
+       second factor, `/auth/login` answers 401 with `code: "mfa_required"` and
+       an `mfa` challenge to complete with `POST /auth/mfa`.
+    2. **API key (bearer token).** Send `Authorization: Bearer wtui_<id>_<secret>`.
+       No CSRF header is needed. Keys are created by an administrator under
+       *Admin → API keys*, are shown once, and act with the permissions of the
+       role they are bound to. Endpoints marked "cookie login only" (the
+       account self-service endpoints and `/sessions/shared`) do not accept keys.
+
+    ## Permissions
+
+    Access is decided by permission keys: `users.view`, `users.manage`,
+    `groups.view`, `groups.manage`, `roles.manage`, `workspaces.view`,
+    `workspaces.manage`, `sessions.view`, `sessions.manage`, `sessions.shadow`,
+    `sessions.exec`, `sessions.launch_for_user`, `settings.view`,
+    `settings.manage`, `auth.manage`, `api_keys.manage`, `audit.view`,
+    `dashboard.view`, and `*` (everything).
+
+    A user whose `role` is `admin` holds `*`. Other users hold the union of the
+    permissions of the roles bound to their groups (`Me.permissions` lists them).
+    An API key holds the permissions of its role. Each admin operation names the
+    permission it needs in its description and in the `x-permission` extension.
+    Calls without it answer 403.
+
+    While `Me.mfa_enroll_required` is true (2FA is required by policy and the
+    user has no second factor yet), every endpoint except `/auth/*`,
+    `/account/*`, `/info` and `/branding` answers 403 with
+    `code: "mfa_enroll_required"`.
   license:
     name: WTFPL
 servers:
   - url: /api/v1
 tags:
-  - name: system
+  - name: meta
+    description: Server info, first-run setup and this specification.
+  - name: branding
+    description: Product name, logo and colors.
   - name: auth
-  - name: user
-  - name: admin
+    description: Dashboard login, second factor and logout.
+  - name: sso
+    description: Browser redirect endpoints of the OIDC and SAML providers (not JSON).
+  - name: account
+    description: Self-service two-factor authentication (cookie login only).
+  - name: catalog
+    description: Workspaces the current user may launch.
+  - name: sessions
+    description: Launch and manage sessions.
+  - name: shares
+    description: Share a session with other users or through a link.
+  - name: profiles
+    description: The current user's persistent profiles.
+  - name: admin-users
+  - name: admin-groups
+  - name: admin-roles
+  - name: admin-auth-providers
+  - name: admin-api-keys
+  - name: admin-workspaces
+  - name: admin-sessions
+  - name: admin-settings
+  - name: admin-mappings
+  - name: admin-audit
+  - name: admin-stats
 security:
   - cookieAuth: []
+  - apiKeyAuth: []
 paths:
+  # ------------------------------------------------------------------ meta
   /info:
     get:
-      tags: [system]
+      tags: [meta]
       operationId: getInfo
-      summary: Public server info, including whether first-run setup is pending.
+      summary: Public server info, branding and sign-in providers.
       security: []
       responses:
         '200':
@@ -38,7 +96,7 @@ paths:
               schema: { $ref: '#/components/schemas/Info' }
   /setup:
     post:
-      tags: [system]
+      tags: [meta]
       operationId: completeSetup
       summary: Create the first admin account (only while no user exists).
       description: |
@@ -59,10 +117,78 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /openapi.yaml:
+    get:
+      tags: [meta]
+      operationId: getOpenAPIYAML
+      summary: This specification (YAML).
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/yaml:
+              schema: { type: string }
+  /openapi.json:
+    get:
+      tags: [meta]
+      operationId: getOpenAPIJSON
+      summary: This specification (JSON).
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  # -------------------------------------------------------------- branding
+  /branding:
+    get:
+      tags: [branding]
+      operationId: getBranding
+      summary: Product name, logo, color and login notice.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Branding' }
+  /admin/branding:
+    put:
+      tags: [branding]
+      operationId: putBranding
+      summary: Change the branding.
+      description: Requires `settings.manage`.
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Branding' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Branding' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------------------------------ auth
   /auth/login:
     post:
       tags: [auth]
       operationId: login
+      summary: Sign in with a local or LDAP account.
+      description: |
+        `provider` is the slug of an LDAP provider (from `/info.providers`);
+        leave it out for a local account. When the account has a second factor
+        the answer is 401 with `code: "mfa_required"` and an `mfa` challenge:
+        finish with `POST /auth/mfa`.
       security: []
       requestBody:
         required: true
@@ -75,22 +201,58 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
-        '401': { $ref: '#/components/responses/Error' }
+        '401':
+          description: Wrong credentials, or a second factor is needed (`code` = `mfa_required`, with `mfa`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '423':
           description: Account locked after too many failed attempts
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /auth/mfa:
+    post:
+      tags: [auth]
+      operationId: verifyMfa
+      summary: Complete a login with a second factor.
+      description: |
+        `mfa_token` comes from the `mfa` challenge of `/auth/login` (or of an SSO
+        login). `code` is a TOTP or recovery code; `credential` is the WebAuthn
+        assertion from `navigator.credentials.get` with every binary field
+        base64url-encoded.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaVerifyRequest' }
+      responses:
+        '200':
+          description: Logged in; sets the session cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
   /auth/logout:
     post:
       tags: [auth]
       operationId: logout
+      summary: End the dashboard login.
+      security:
+        - cookieAuth: []
       responses:
-        '204': { description: Logged out }
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogoutResponse' }
   /auth/me:
     get:
       tags: [auth]
       operationId: getMe
+      summary: The signed-in user and their permissions.
       responses:
         '200':
           description: Current user
@@ -102,6 +264,9 @@ paths:
     post:
       tags: [auth]
       operationId: changePassword
+      summary: Change the password of a local account.
+      security:
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -117,11 +282,257 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
 
+  # ------------------------------------------------------------------- sso
+  /auth/sso/{slug}/start:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    get:
+      tags: [sso]
+      operationId: ssoStart
+      summary: Start an OIDC or SAML login (login buttons link here).
+      description: On failure every SSO endpoint redirects to `/login?sso_error=<message>`.
+      security: []
+      parameters:
+        - name: next
+          in: query
+          description: Same-site path to continue to after the login (default `/`).
+          schema: { type: string }
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+  /auth/sso/{slug}/callback:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    get:
+      tags: [sso]
+      operationId: ssoOidcCallback
+      summary: OIDC redirect URI.
+      security: []
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+  /auth/sso/{slug}/acs:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    post:
+      tags: [sso]
+      operationId: ssoSamlAcs
+      summary: SAML assertion consumer service (HTTP-POST binding).
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                SAMLResponse: { type: string }
+                RelayState: { type: string }
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+  /auth/sso/{slug}/complete:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    get:
+      tags: [sso]
+      operationId: ssoComplete
+      summary: Finish an SSO login in the dashboard (second factor, then `next`).
+      security: []
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+  /auth/sso/{slug}/metadata:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    get:
+      tags: [sso]
+      operationId: ssoSamlMetadata
+      summary: SAML service provider metadata.
+      security: []
+      responses:
+        '200':
+          description: SP metadata
+          content:
+            application/samlmetadata+xml:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+  /auth/sso/{slug}/slo:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    get:
+      tags: [sso]
+      operationId: ssoSloRedirect
+      summary: SAML single logout (HTTP-Redirect binding).
+      security: []
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+    post:
+      tags: [sso]
+      operationId: ssoSloPost
+      summary: SAML single logout (HTTP-POST binding).
+      security: []
+      responses:
+        '302': { $ref: '#/components/responses/Redirect' }
+  /auth/sso/{slug}/backchannel-logout:
+    parameters:
+      - $ref: '#/components/parameters/ProviderSlug'
+    post:
+      tags: [sso]
+      operationId: ssoOidcBackchannelLogout
+      summary: OIDC back-channel logout (called by the identity provider).
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                logout_token: { type: string }
+      responses:
+        '200': { description: Logins of the subject ended }
+        '400': { $ref: '#/components/responses/Error' }
+
+  # --------------------------------------------------------------- account
+  /account/mfa:
+    get:
+      tags: [account]
+      operationId: getAccountMfa
+      summary: Second factors of the current user.
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaStatus' }
+  /account/mfa/totp/setup:
+    post:
+      tags: [account]
+      operationId: setupTotp
+      summary: Start setting up an authenticator app.
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Secret and QR code; confirm with `/account/mfa/totp/enable`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpSetup' }
+        '409': { $ref: '#/components/responses/Error' }
+  /account/mfa/totp/enable:
+    post:
+      tags: [account]
+      operationId: enableTotp
+      summary: Confirm the authenticator app with a first code.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpEnableRequest' }
+      responses:
+        '200':
+          description: Enabled. `recovery_codes` is set only when codes were generated now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaybeRecoveryCodes' }
+        '400': { $ref: '#/components/responses/Error' }
+  /account/mfa/totp/disable:
+    post:
+      tags: [account]
+      operationId: disableTotp
+      summary: Remove the authenticator app.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: A current TOTP code }
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/Error' }
+        '409':
+          description: It is the last factor and 2FA is required (`code` = `mfa_required`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /account/mfa/webauthn/register/begin:
+    post:
+      tags: [account]
+      operationId: beginWebAuthnRegistration
+      summary: Start registering a security key or passkey.
+      security:
+        - cookieAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Options for `navigator.credentials.create`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnRegisterBegin' }
+  /account/mfa/webauthn/register/finish:
+    post:
+      tags: [account]
+      operationId: finishWebAuthnRegistration
+      summary: Store the new security key.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebAuthnRegisterFinishRequest' }
+      responses:
+        '200':
+          description: Registered. `recovery_codes` is set only when codes were generated now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnRegisterFinish' }
+        '400': { $ref: '#/components/responses/Error' }
+  /account/mfa/webauthn/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    delete:
+      tags: [account]
+      operationId: deleteWebAuthnCredential
+      summary: Remove a security key.
+      security:
+        - cookieAuth: []
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: It is the last factor and 2FA is required (`code` = `mfa_required`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /account/mfa/recovery-codes:
+    post:
+      tags: [account]
+      operationId: regenerateRecoveryCodes
+      summary: Generate new recovery codes (the old ones stop working).
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: The new codes, shown once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # --------------------------------------------------------------- catalog
   /catalog:
     get:
-      tags: [user]
+      tags: [catalog]
       operationId: listCatalog
-      summary: Workspaces the current user may launch.
+      summary: Workspaces the current user may launch (hidden workspaces are left out).
       responses:
         '200':
           description: OK
@@ -130,11 +541,18 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/CatalogItem' }
+
+  # -------------------------------------------------------------- sessions
   /sessions:
     get:
-      tags: [user]
+      tags: [sessions]
       operationId: listMySessions
       summary: The current user's sessions that have not ended.
+      description: With an API key, `user_id` is required and the key needs `sessions.view`.
+      parameters:
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: OK
@@ -143,10 +561,16 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
     post:
-      tags: [user]
+      tags: [sessions]
       operationId: createSession
       summary: Launch a workspace. Returns at once; poll the session until `ready`.
+      description: |
+        `user_id` and `policy_overrides` need `sessions.launch_for_user` (API
+        integrations); only policy keys with `launch: true` may be overridden.
+        With an API key, `user_id` is required.
       requestBody:
         required: true
         content:
@@ -159,6 +583,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
           description: |
@@ -169,12 +594,32 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /sessions/shared:
+    get:
+      tags: [sessions]
+      operationId: listSharedSessions
+      summary: Sessions other users shared with me (cookie login only).
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
   /sessions/{id}:
     parameters:
       - $ref: '#/components/parameters/SessionID'
     get:
-      tags: [user]
+      tags: [sessions]
       operationId: getSession
+      summary: A session of mine, one shared with me, or any session with `sessions.view`.
+      description: |
+        An ended session stays readable by its owner, with `state: terminated`,
+        `ended_at` and `end_reason`, so a client can tell why it ended; it no
+        longer appears in `GET /sessions`. People it was shared with get 404.
       responses:
         '200':
           description: OK
@@ -183,9 +628,9 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [user]
+      tags: [sessions]
       operationId: deleteSession
-      summary: Destroy the session and its container.
+      summary: Destroy the session and its container (owner or `sessions.manage`).
       responses:
         '202':
           description: Termination started
@@ -193,13 +638,77 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [sessions]
+      operationId: stopSession
+      summary: Stop the container but keep it (owner or `sessions.manage`).
+      responses:
+        '202':
+          description: Stopping
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/start:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [sessions]
+      operationId: startSession
+      summary: Start a stopped session again (owner or `sessions.manage`).
+      responses:
+        '202':
+          description: Starting
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/pause:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [sessions]
+      operationId: pauseSession
+      summary: Freeze the container's processes (owner or `sessions.manage`).
+      responses:
+        '200':
+          description: Paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [sessions]
+      operationId: resumeSession
+      summary: Unfreeze a paused session (owner or `sessions.manage`).
+      responses:
+        '200':
+          description: Running again
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /sessions/{id}/connect:
     parameters:
       - $ref: '#/components/parameters/SessionID'
     post:
-      tags: [user]
+      tags: [sessions]
       operationId: connectSession
       summary: Get a one-time URL that opens the desktop (valid 60 s, single use).
+      description: |
+        Allowed for the owner and for users the session is shared with. An API
+        key with `sessions.launch_for_user` gets a URL that opens the desktop
+        as its owner without a dashboard login.
       responses:
         '200':
           description: OK
@@ -212,9 +721,9 @@ paths:
     parameters:
       - $ref: '#/components/parameters/SessionID'
     post:
-      tags: [user]
+      tags: [sessions]
       operationId: keepaliveSession
-      summary: Reset the keepalive expiration timer.
+      summary: Reset the keepalive expiration timer (owner or `sessions.manage`).
       responses:
         '200':
           description: OK
@@ -222,12 +731,173 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    get:
+      tags: [sessions]
+      operationId: listSessionEvents
+      summary: The session's event log, oldest first (owner or `sessions.view`).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SessionEvent' }
+        '404': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/exec:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [sessions]
+      operationId: execInSession
+      summary: Run a command in the session's container.
+      description: Requires `sessions.exec`.
+      x-permission: sessions.exec
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExecRequest' }
+      responses:
+        '200':
+          description: Finished
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
+  # ---------------------------------------------------------------- shares
+  /sessions/{id}/shares:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    get:
+      tags: [shares]
+      operationId: listSessionShares
+      summary: Shares of a session (owner or `sessions.view`).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Share' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [shares]
+      operationId: createSessionShare
+      summary: Share the session with a user or create a share link.
+      description: |
+        Give `user_id` or `username` to share with a user (they find it under
+        "Shared with me"), or `link: true` for a link. `mode` cannot exceed the
+        session's `sharing` policy; links need `sharing_links`, and links
+        without login need `sharing_guest_links`. `expires_in` is capped by
+        `sharing_max_lifetime`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateShareRequest' }
+      responses:
+        '201':
+          description: Created. `url` is the link to send (link shares only), shown once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareCreated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/shares/{share_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+      - name: share_id
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [shares]
+      operationId: revokeSessionShare
+      summary: Revoke a share (its viewers are disconnected).
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/Error' }
+  /shares/redeem:
+    post:
+      tags: [shares]
+      operationId: redeemShare
+      summary: Open a share link.
+      description: |
+        Public; the dashboard cookie is optional. Answers 401 with
+        `code: "login_required"` when the link needs a login and 404 when it was
+        revoked, has expired or does not exist.
+      security:
+        - {}
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: The part of the link after `#` }
+      responses:
+        '200':
+          description: One-time URL of the desktop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareRedeemed' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # -------------------------------------------------------------- profiles
+  /profiles:
+    get:
+      tags: [profiles]
+      operationId: listMyProfiles
+      summary: My persistent profiles.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Profile' }
+  /profiles/{workspace_id}:
+    parameters:
+      - name: workspace_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [profiles]
+      operationId: deleteMyProfile
+      summary: Reset (delete) my profile of a workspace.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: A session uses the profile (`code` = `profile_in_use`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ------------------------------------------------------- admin-settings
   /admin/policy-definitions:
     get:
-      tags: [admin]
+      tags: [admin-settings]
       operationId: listPolicyDefinitions
       summary: Every policy setting, with type, default, and where it may be set.
+      description: Requires `settings.view`, `groups.view` or `workspaces.view`.
+      x-permission: settings.view | groups.view | workspaces.view
       responses:
         '200':
           description: OK
@@ -238,8 +908,11 @@ paths:
                 items: { $ref: '#/components/schemas/PolicyDefinition' }
   /admin/settings:
     get:
-      tags: [admin]
+      tags: [admin-settings]
       operationId: getSystemSettings
+      summary: System-level policy values.
+      description: Requires `settings.view`.
+      x-permission: settings.view
       responses:
         '200':
           description: System-level policy values (overriding built-in defaults)
@@ -247,8 +920,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SystemSettings' }
     put:
-      tags: [admin]
+      tags: [admin-settings]
       operationId: putSystemSettings
+      summary: Replace the system-level policy values.
+      description: Requires `settings.manage`.
+      x-permission: settings.manage
       requestBody:
         required: true
         content:
@@ -262,10 +938,14 @@ paths:
               schema: { $ref: '#/components/schemas/SystemSettings' }
         '400': { $ref: '#/components/responses/Error' }
 
+  # ---------------------------------------------------------- admin-users
   /admin/users:
     get:
-      tags: [admin]
+      tags: [admin-users]
       operationId: listUsers
+      summary: List users.
+      description: Requires `users.view`.
+      x-permission: users.view
       responses:
         '200':
           description: OK
@@ -275,8 +955,11 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/User' }
     post:
-      tags: [admin]
+      tags: [admin-users]
       operationId: createUser
+      summary: Create a local user.
+      description: Requires `users.manage`.
+      x-permission: users.manage
       requestBody:
         required: true
         content:
@@ -294,8 +977,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     get:
-      tags: [admin]
+      tags: [admin-users]
       operationId: getUser
+      summary: Get a user.
+      description: Requires `users.view`.
+      x-permission: users.view
       responses:
         '200':
           description: OK
@@ -304,8 +990,11 @@ paths:
               schema: { $ref: '#/components/schemas/User' }
         '404': { $ref: '#/components/responses/Error' }
     patch:
-      tags: [admin]
+      tags: [admin-users]
       operationId: updateUser
+      summary: Update a user.
+      description: Requires `users.manage`. Fields left out are unchanged.
+      x-permission: users.manage
       requestBody:
         required: true
         content:
@@ -320,9 +1009,11 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [admin]
+      tags: [admin-users]
       operationId: deleteUser
       summary: Delete a user. Their sessions are terminated first.
+      description: Requires `users.manage`.
+      x-permission: users.manage
       responses:
         '204': { description: Deleted }
         '400': { $ref: '#/components/responses/Error' }
@@ -331,8 +1022,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     post:
-      tags: [admin]
+      tags: [admin-users]
       operationId: resetUserPassword
+      summary: Set a local user's password.
+      description: Requires `users.manage`. Local accounts only.
+      x-permission: users.manage
       requestBody:
         required: true
         content:
@@ -351,8 +1045,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     post:
-      tags: [admin]
+      tags: [admin-users]
       operationId: unlockUser
+      summary: Unlock a user locked out after failed logins.
+      description: Requires `users.manage`.
+      x-permission: users.manage
       responses:
         '200':
           description: OK
@@ -360,11 +1057,70 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '404': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}/mfa/reset:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin-users]
+      operationId: resetUserMfa
+      summary: Remove the user's authenticator app, security keys and recovery codes.
+      description: Requires `users.manage`. The user's logins end.
+      x-permission: users.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/profiles:
+    get:
+      tags: [admin-users]
+      operationId: listProfiles
+      summary: Persistent profiles of every user, or of one with `user_id`.
+      description: Requires `users.manage`.
+      x-permission: users.manage
+      parameters:
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Profile' }
+  /admin/profiles/{user_id}/{workspace_id}:
+    parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: workspace_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [admin-users]
+      operationId: deleteProfile
+      summary: Delete a user's profile of a workspace.
+      description: Requires `users.manage`.
+      x-permission: users.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
+  # --------------------------------------------------------- admin-groups
   /admin/groups:
     get:
-      tags: [admin]
+      tags: [admin-groups]
       operationId: listGroups
+      summary: List groups.
+      description: Requires `groups.view`.
+      x-permission: groups.view
       responses:
         '200':
           description: OK
@@ -374,8 +1130,11 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Group' }
     post:
-      tags: [admin]
+      tags: [admin-groups]
       operationId: createGroup
+      summary: Create a group.
+      description: Requires `groups.manage`.
+      x-permission: groups.manage
       requestBody:
         required: true
         content:
@@ -393,8 +1152,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     get:
-      tags: [admin]
+      tags: [admin-groups]
       operationId: getGroup
+      summary: Get a group.
+      description: Requires `groups.view`.
+      x-permission: groups.view
       responses:
         '200':
           description: OK
@@ -403,9 +1165,13 @@ paths:
               schema: { $ref: '#/components/schemas/Group' }
         '404': { $ref: '#/components/responses/Error' }
     patch:
-      tags: [admin]
+      tags: [admin-groups]
       operationId: updateGroup
-      description: Fields left out are unchanged. `settings`, `member_ids` and `workspace_ids` replace the whole value when given.
+      summary: Update a group.
+      description: |
+        Requires `groups.manage`. Fields left out are unchanged. `settings`,
+        `member_ids`, `workspace_ids` and `sso_mappings` replace the whole value when given.
+      x-permission: groups.manage
       requestBody:
         required: true
         content:
@@ -420,18 +1186,268 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [admin]
+      tags: [admin-groups]
       operationId: deleteGroup
+      summary: Delete a group.
+      description: Requires `groups.manage`.
+      x-permission: groups.manage
       responses:
         '204': { description: Deleted }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
 
+  # ---------------------------------------------------------- admin-roles
+  /admin/permissions:
+    get:
+      tags: [admin-roles]
+      operationId: listPermissions
+      summary: Every permission key with its label and category.
+      description: Requires `groups.view` or `roles.manage`.
+      x-permission: groups.view | roles.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Permission' }
+  /admin/roles:
+    get:
+      tags: [admin-roles]
+      operationId: listRoles
+      summary: List roles.
+      description: Requires `groups.view` or `roles.manage`.
+      x-permission: groups.view | roles.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Role' }
+    post:
+      tags: [admin-roles]
+      operationId: createRole
+      summary: Create a role.
+      description: Requires `roles.manage`.
+      x-permission: roles.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/roles/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-roles]
+      operationId: getRole
+      summary: Get a role.
+      description: Requires `groups.view` or `roles.manage`.
+      x-permission: groups.view | roles.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-roles]
+      operationId: updateRole
+      summary: Update a role.
+      description: |
+        Requires `roles.manage`. Fields left out are unchanged. The permissions
+        of system roles cannot change (their `group_ids` can).
+      x-permission: roles.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-roles]
+      operationId: deleteRole
+      summary: Delete a role.
+      description: Requires `roles.manage`. System roles cannot be deleted.
+      x-permission: roles.manage
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------------- admin-auth-providers
+  /admin/auth-providers:
+    get:
+      tags: [admin-auth-providers]
+      operationId: listAuthProviders
+      summary: List sign-in providers (OIDC, SAML, LDAP).
+      description: Requires `auth.manage`.
+      x-permission: auth.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuthProvider' }
+    post:
+      tags: [admin-auth-providers]
+      operationId: createAuthProvider
+      summary: Add a sign-in provider.
+      description: Requires `auth.manage`. `kind` is required on create.
+      x-permission: auth.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthProviderInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/auth-providers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-auth-providers]
+      operationId: getAuthProvider
+      summary: Get a sign-in provider.
+      description: Requires `auth.manage`.
+      x-permission: auth.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthProvider' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-auth-providers]
+      operationId: updateAuthProvider
+      summary: Update a sign-in provider.
+      description: |
+        Requires `auth.manage`. Fields left out are unchanged; `config` replaces
+        the whole configuration when given. `secret`: leave out to keep, `null`
+        or `""` to clear.
+      x-permission: auth.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthProviderInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-auth-providers]
+      operationId: deleteAuthProvider
+      summary: Delete a sign-in provider.
+      description: Requires `auth.manage`.
+      x-permission: auth.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/auth-providers/{id}/test:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-auth-providers]
+      operationId: testAuthProvider
+      summary: Check the provider's settings (discovery, metadata or LDAP bind).
+      description: Requires `auth.manage`.
+      x-permission: auth.manage
+      responses:
+        '200':
+          description: Result of the check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderTestResult' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------------------- admin-api-keys
+  /admin/api-keys:
+    get:
+      tags: [admin-api-keys]
+      operationId: listApiKeys
+      summary: List API keys.
+      description: Requires `api_keys.manage`.
+      x-permission: api_keys.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApiKey' }
+    post:
+      tags: [admin-api-keys]
+      operationId: createApiKey
+      summary: Create an API key.
+      description: Requires `api_keys.manage`. The key is returned once.
+      x-permission: api_keys.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateApiKeyRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyCreated' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/api-keys/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    delete:
+      tags: [admin-api-keys]
+      operationId: revokeApiKey
+      summary: Revoke a key.
+      description: Requires `api_keys.manage`.
+      x-permission: api_keys.manage
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ----------------------------------------------------- admin-workspaces
   /admin/registry:
     get:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: listRegistry
       summary: Built-in workspace registry (webtop flavors and LinuxServer Selkies app images).
+      description: Requires `workspaces.view`.
+      x-permission: workspaces.view
       responses:
         '200':
           description: OK
@@ -447,9 +1463,11 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: installRegistryEntry
       summary: Create a workspace from a registry entry and start pulling its image.
+      description: Requires `workspaces.manage`.
+      x-permission: workspaces.manage
       requestBody:
         content:
           application/json:
@@ -467,11 +1485,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Workspace' }
         '404': { $ref: '#/components/responses/Error' }
-
   /admin/workspaces:
     get:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: listWorkspaces
+      summary: List workspaces.
+      description: Requires `workspaces.view`.
+      x-permission: workspaces.view
       responses:
         '200':
           description: OK
@@ -481,9 +1501,11 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Workspace' }
     post:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: createWorkspace
-      summary: Create a custom-image workspace. The image is pulled in the background.
+      summary: Create a custom-image or link workspace. Images are pulled in the background.
+      description: Requires `workspaces.manage`. Link workspaces need only `name` and `link_url`.
+      x-permission: workspaces.manage
       requestBody:
         required: true
         content:
@@ -500,8 +1522,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     get:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: getWorkspace
+      summary: Get a workspace.
+      description: Requires `workspaces.view`.
+      x-permission: workspaces.view
       responses:
         '200':
           description: OK
@@ -510,9 +1535,11 @@ paths:
               schema: { $ref: '#/components/schemas/Workspace' }
         '404': { $ref: '#/components/responses/Error' }
     patch:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: updateWorkspace
-      description: Fields left out are unchanged. Changing `image` re-pulls it.
+      summary: Update a workspace.
+      description: Requires `workspaces.manage`. Fields left out are unchanged. Changing `image` re-pulls it.
+      x-permission: workspaces.manage
       requestBody:
         required: true
         content:
@@ -527,9 +1554,11 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: deleteWorkspace
-      description: Fails with 409 while sessions of this workspace are running.
+      summary: Delete a workspace.
+      description: Requires `workspaces.manage`. Fails with 409 while sessions of this workspace are running.
+      x-permission: workspaces.manage
       responses:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/Error' }
@@ -538,9 +1567,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     post:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: pullWorkspaceImage
       summary: Pull the workspace's image tag again and pin the new digest (install or update).
+      description: Requires `workspaces.manage`.
+      x-permission: workspaces.manage
       responses:
         '202':
           description: Pull started
@@ -553,9 +1584,11 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ID'
     post:
-      tags: [admin]
+      tags: [admin-workspaces]
       operationId: checkWorkspaceUpdate
       summary: Compare the pinned digest with the registry's current digest for the tag.
+      description: Requires `workspaces.manage`.
+      x-permission: workspaces.manage
       responses:
         '200':
           description: OK
@@ -564,12 +1597,30 @@ paths:
               schema: { $ref: '#/components/schemas/Workspace' }
         '404': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
+  /admin/docker-networks:
+    get:
+      tags: [admin-workspaces]
+      operationId: listDockerNetworks
+      summary: Docker networks a workspace may join.
+      description: Requires `workspaces.manage`.
+      x-permission: workspaces.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DockerNetwork' }
 
+  # ------------------------------------------------------- admin-sessions
   /admin/sessions:
     get:
-      tags: [admin]
+      tags: [admin-sessions]
       operationId: listAllSessions
       summary: Every live session (all users).
+      description: Requires `sessions.view`.
+      x-permission: sessions.view
       responses:
         '200':
           description: OK
@@ -578,12 +1629,57 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Session' }
+  /admin/sessions/history:
+    get:
+      tags: [admin-sessions]
+      operationId: listSessionHistory
+      summary: All sessions, including ended ones, newest first.
+      description: Requires `sessions.view`. `q` searches user and workspace names and session ids.
+      x-permission: sessions.view
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: workspace_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionHistoryPage' }
   /admin/sessions/{id}:
     parameters:
       - $ref: '#/components/parameters/SessionID'
+    get:
+      tags: [admin-sessions]
+      operationId: getAdminSession
+      summary: A session with its participants and event log.
+      description: Requires `sessions.view`.
+      x-permission: sessions.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSessionDetail' }
+        '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [admin]
+      tags: [admin-sessions]
       operationId: terminateSession
+      summary: Terminate any user's session.
+      description: Requires `sessions.manage`.
+      x-permission: sessions.manage
       responses:
         '202':
           description: Termination started
@@ -591,6 +1687,177 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
+  /admin/sessions/{id}/shadow:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [admin-sessions]
+      operationId: shadowSession
+      summary: Watch (`view`) or take over (`control`) a user's session.
+      description: |
+        Requires `sessions.shadow`. With `control` the admin gets the keyboard
+        and mouse and the owner is read-only until the shadow ends. The user
+        is notified and the shadow is audited.
+      x-permission: sessions.shadow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShadowRequest' }
+      responses:
+        '200':
+          description: One-time URL of the desktop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShadowStarted' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/sessions/{id}/participants/{pid}:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+      - name: pid
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [admin-sessions]
+      operationId: revokeSessionParticipant
+      summary: Disconnect a participant (share or shadow).
+      description: Requires `sessions.manage`, or being the shadow's creator.
+      x-permission: sessions.manage
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------------------- admin-mappings
+  /admin/mappings:
+    get:
+      tags: [admin-mappings]
+      operationId: listMappings
+      summary: Volume and file mappings, optionally of one scope.
+      description: Requires `settings.view`.
+      x-permission: settings.view
+      parameters:
+        - name: scope
+          in: query
+          schema: { $ref: '#/components/schemas/MappingScope' }
+        - name: scope_id
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Mapping' }
+    post:
+      tags: [admin-mappings]
+      operationId: createMapping
+      summary: Create a mapping.
+      description: Requires `settings.manage`.
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MappingInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mapping' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/mappings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    patch:
+      tags: [admin-mappings]
+      operationId: updateMapping
+      summary: Update a mapping.
+      description: Requires `settings.manage`. Fields left out are unchanged.
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MappingInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mapping' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-mappings]
+      operationId: deleteMapping
+      summary: Delete a mapping.
+      description: Requires `settings.manage`.
+      x-permission: settings.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ---------------------------------------------------------- admin-audit
+  /admin/audit:
+    get:
+      tags: [admin-audit]
+      operationId: listAudit
+      summary: Audit log, newest first.
+      description: |
+        Requires `audit.view`. Page with `before` = the previous page's
+        `next_before`. Desktop events reported by Selkies have actions
+        `desktop.<event>` (e.g. `desktop.clipboard.send`, `desktop.file.download`).
+      x-permission: audit.view
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - name: before
+          in: query
+          description: Only entries with a smaller id
+          schema: { type: integer }
+        - name: action
+          in: query
+          description: Action prefix, e.g. `session.` or `desktop.`
+          schema: { type: string }
+        - name: actor
+          in: query
+          description: Actor name
+          schema: { type: string }
+        - name: target
+          in: query
+          description: Text contained in the target
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+
+  # ---------------------------------------------------------- admin-stats
+  /admin/stats:
+    get:
+      tags: [admin-stats]
+      operationId: getStats
+      summary: Figures for the admin dashboard.
+      description: Requires `dashboard.view`.
+      x-permission: dashboard.view
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 365, default: 14 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Stats' }
 
 components:
   securitySchemes:
@@ -598,24 +1865,46 @@ components:
       type: apiKey
       in: cookie
       name: webtopui_session
-      description: Named `__Host-webtopui_session` when the public URL is HTTPS.
+      description: |
+        Dashboard login. Named `__Host-webtopui_session` when the public URL is
+        HTTPS. State-changing requests also need the `X-CSRF-Token` header.
+    apiKeyAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: wtui_<id>_<secret>
+      description: API key created under Admin → API keys. Acts with the permissions of the key's role.
   parameters:
     ID:
       name: id
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
     SessionID:
       name: id
       in: path
       required: true
       schema: { type: string, pattern: '^[a-z2-7]{16}$' }
+    ProviderSlug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string }
   responses:
     Error:
       description: Error
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    Redirect:
+      description: Redirect
+      headers:
+        Location:
+          schema: { type: string }
   schemas:
     Error:
       type: object
@@ -628,15 +1917,65 @@ components:
           additionalProperties: { type: string }
           description: Per-field validation messages
         session_id: { type: string, description: The conflicting session (`code` = `profile_in_use`) }
+        mfa:
+          $ref: '#/components/schemas/MfaChallenge'
+          description: Set with `code` = `mfa_required` on login
+
+    MfaMethod:
+      type: string
+      enum: [totp, webauthn, recovery]
+
+    MfaChallenge:
+      type: object
+      required: [token, methods]
+      properties:
+        token: { type: string, description: Pass as `mfa_token` to `/auth/mfa` }
+        methods:
+          type: array
+          items: { $ref: '#/components/schemas/MfaMethod' }
+        webauthn:
+          type: [object, 'null']
+          additionalProperties: true
+          description: |
+            WebAuthn assertion options (go-webauthn CredentialAssertion):
+            `{publicKey: {challenge, rpId, allowCredentials: [{type, id}], userVerification, timeout}}`
+            with binary fields base64url-encoded. Null when the user has no security key.
+
+    Branding:
+      type: object
+      required: [product_name, page_title, logo_url, primary_color, login_notice]
+      properties:
+        product_name: { type: string, description: 'Shown in the header and on the login page (default "webtopUI")' }
+        page_title: { type: string, description: 'Browser tab title (default "webtopUI")' }
+        logo_url: { type: string, description: 'Empty, an https URL or a data:image URI' }
+        primary_color: { type: string, description: 'Empty (built-in theme) or #rrggbb' }
+        login_notice: { type: string, description: Text shown above the login form }
+
+    AuthProviderKind:
+      type: string
+      enum: [oidc, saml, ldap]
+
+    LoginProvider:
+      type: object
+      required: [slug, name, kind]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/AuthProviderKind' }
 
     Info:
       type: object
-      required: [version, setup_required, routing_mode]
+      required: [version, setup_required, routing_mode, branding, providers]
       properties:
         version: { type: string }
         setup_required: { type: boolean }
         routing_mode: { type: string, enum: [subdomain, path] }
         password_min_length: { type: integer }
+        branding: { $ref: '#/components/schemas/Branding' }
+        providers:
+          type: array
+          description: Enabled sign-in providers
+          items: { $ref: '#/components/schemas/LoginProvider' }
 
     SetupRequest:
       type: object
@@ -652,27 +1991,75 @@ components:
       properties:
         username: { type: string }
         password: { type: string }
+        provider: { type: string, description: 'LDAP provider slug; leave out for a local account' }
+
+    MfaVerifyRequest:
+      type: object
+      required: [mfa_token, method]
+      properties:
+        mfa_token: { type: string }
+        method: { $ref: '#/components/schemas/MfaMethod' }
+        code: { type: string, description: TOTP or recovery code }
+        credential:
+          type: object
+          additionalProperties: true
+          description: |
+            PublicKeyCredential from `navigator.credentials.get`, binary fields base64url-encoded:
+            `{id, rawId, type: "public-key", response: {clientDataJSON, authenticatorData, signature, userHandle}}`
+
+    LogoutResponse:
+      type: object
+      required: [redirect_url]
+      properties:
+        redirect_url:
+          type: [string, 'null']
+          description: Identity provider single-logout URL to navigate to, if any
 
     Me:
       type: object
-      required: [user, csrf_token]
+      required: [user, csrf_token, permissions, mfa_enroll_required]
       properties:
         user: { $ref: '#/components/schemas/User' }
         csrf_token: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+          description: Permission keys the user holds (`*` = all)
+        mfa_enroll_required:
+          type: boolean
+          description: 2FA is required and the user has no second factor yet; only /auth, /account, /info and /branding work.
 
-    Role:
+    UserRole:
       type: string
       enum: [admin, user]
+      description: '`admin` holds every permission; other users get permissions from the roles bound to their groups.'
+
+    UserRealm:
+      type: string
+      enum: [local, oidc, saml, ldap]
+
+    UserMfaSummary:
+      type: object
+      required: [totp, webauthn, recovery_codes]
+      properties:
+        totp: { type: boolean, description: An authenticator app is set up }
+        webauthn: { type: integer, description: Number of security keys }
+        recovery_codes: { type: integer, description: Unused recovery codes }
+
+    Attributes:
+      type: object
+      additionalProperties: { type: string }
+      description: 'Free-form user attributes, usable as {attr:NAME} in mappings and launch values'
 
     User:
       type: object
-      required: [id, username, display_name, email, role, disabled, locked, must_change_password, created_at, group_ids]
+      required: [id, username, display_name, email, role, disabled, locked, must_change_password, created_at, group_ids, realm, provider_id, provider_name, attributes, mfa]
       properties:
         id: { type: string, format: uuid }
         username: { type: string }
         display_name: { type: string }
         email: { type: string }
-        role: { $ref: '#/components/schemas/Role' }
+        role: { $ref: '#/components/schemas/UserRole' }
         disabled: { type: boolean }
         locked: { type: boolean, description: Locked out after failed logins }
         locked_until: { type: [string, 'null'], format: date-time }
@@ -682,6 +2069,11 @@ components:
         group_ids:
           type: array
           items: { type: string, format: uuid }
+        realm: { $ref: '#/components/schemas/UserRealm' }
+        provider_id: { type: [string, 'null'] }
+        provider_name: { type: [string, 'null'] }
+        attributes: { $ref: '#/components/schemas/Attributes' }
+        mfa: { $ref: '#/components/schemas/UserMfaSummary' }
 
     CreateUserRequest:
       type: object
@@ -691,24 +2083,114 @@ components:
         password: { type: string }
         display_name: { type: string }
         email: { type: string }
-        role: { $ref: '#/components/schemas/Role' }
+        role: { $ref: '#/components/schemas/UserRole' }
         must_change_password: { type: boolean }
         group_ids:
           type: array
           items: { type: string, format: uuid }
           description: Extra groups. Groups with `auto_add_users` are always added.
+        attributes: { $ref: '#/components/schemas/Attributes' }
 
     UpdateUserRequest:
       type: object
       properties:
         display_name: { type: string }
         email: { type: string }
-        role: { $ref: '#/components/schemas/Role' }
+        role: { $ref: '#/components/schemas/UserRole' }
         disabled: { type: boolean }
         must_change_password: { type: boolean }
         group_ids:
           type: array
           items: { type: string, format: uuid }
+        attributes: { $ref: '#/components/schemas/Attributes' }
+
+    MfaStatus:
+      type: object
+      required: [required, totp, webauthn, recovery_codes]
+      properties:
+        required: { type: boolean, description: 2FA is required for this user by policy }
+        totp: { type: boolean }
+        webauthn:
+          type: array
+          items: { $ref: '#/components/schemas/WebAuthnCredential' }
+        recovery_codes: { type: integer, description: Unused recovery codes }
+
+    WebAuthnCredential:
+      type: object
+      required: [id, name, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }
+
+    TotpSetup:
+      type: object
+      required: [setup_token, secret, otpauth_url, qr_png]
+      properties:
+        setup_token: { type: string }
+        secret: { type: string, description: Base32 secret for manual entry }
+        otpauth_url: { type: string }
+        qr_png: { type: string, description: 'QR code of otpauth_url as a data:image/png URI' }
+
+    TotpEnableRequest:
+      type: object
+      required: [setup_token, code]
+      properties:
+        setup_token: { type: string }
+        code: { type: string }
+
+    MaybeRecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: [array, 'null']
+          items: { type: string }
+          description: Set only when recovery codes were generated by this call (shown once)
+
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+
+    WebAuthnRegisterBegin:
+      type: object
+      required: [state_token, options]
+      properties:
+        state_token: { type: string }
+        options:
+          type: object
+          additionalProperties: true
+          description: |
+            go-webauthn CredentialCreation for `navigator.credentials.create`:
+            `{publicKey: {challenge, rp, user: {id, name, displayName}, pubKeyCredParams, ...}}`, binary fields base64url.
+
+    WebAuthnRegisterFinishRequest:
+      type: object
+      required: [state_token, name, credential]
+      properties:
+        state_token: { type: string }
+        name: { type: string, description: 'Label of the key, e.g. "YubiKey"' }
+        credential:
+          type: object
+          additionalProperties: true
+          description: |
+            Result of `navigator.credentials.create`, binary fields base64url-encoded:
+            `{id, rawId, type, response: {clientDataJSON, attestationObject, transports?}}`
+
+    WebAuthnRegisterFinish:
+      type: object
+      required: [credential, recovery_codes]
+      properties:
+        credential: { $ref: '#/components/schemas/WebAuthnCredential' }
+        recovery_codes:
+          type: [array, 'null']
+          items: { type: string }
+          description: Set only when recovery codes were generated by this call (shown once)
 
     PolicyValues:
       type: object
@@ -719,9 +2201,18 @@ components:
           - { type: integer }
           - { type: string }
 
+    SsoMapping:
+      type: object
+      required: [provider_id, value]
+      properties:
+        provider_id: { type: string }
+        value:
+          type: string
+          description: OIDC groups-claim value, SAML groups-attribute value or LDAP group DN
+
     Group:
       type: object
-      required: [id, name, description, priority, auto_add_users, is_system, settings, member_ids, workspace_ids, created_at]
+      required: [id, name, description, priority, auto_add_users, is_system, settings, member_ids, workspace_ids, created_at, role_ids, sso_mappings]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -730,7 +2221,7 @@ components:
           type: integer
           description: Lower number wins when two groups set the same policy (as in Kasm).
         auto_add_users: { type: boolean, description: New users join this group automatically }
-        is_system: { type: boolean, description: The built-in "All Users" group, which cannot be deleted }
+        is_system: { type: boolean, description: 'The built-in "All Users" group, which cannot be deleted' }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         member_ids:
           type: array
@@ -739,6 +2230,15 @@ components:
           type: array
           items: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
+        role_ids:
+          type: array
+          readOnly: true
+          items: { type: string }
+          description: Roles bound to this group (change them on the role)
+        sso_mappings:
+          type: array
+          items: { $ref: '#/components/schemas/SsoMapping' }
+          description: SSO users with one of these values join the group at login
 
     GroupInput:
       type: object
@@ -754,16 +2254,21 @@ components:
         workspace_ids:
           type: array
           items: { type: string, format: uuid }
+        sso_mappings:
+          type: array
+          items: { $ref: '#/components/schemas/SsoMapping' }
 
     PolicyDefinition:
       type: object
-      required: [key, type, label, description, category, default, scopes]
+      required: [key, type, label, description, category, default, scopes, launch]
       properties:
         key: { type: string }
         type: { type: string, enum: [bool, int, enum] }
         label: { type: string }
         description: { type: string }
-        category: { type: string, description: 'UI section: Sessions, Clipboard & files, Devices, Desktop' }
+        category:
+          type: string
+          description: 'UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security'
         unit: { type: string, description: 'Display unit for int values, e.g. "seconds"' }
         default:
           oneOf:
@@ -776,15 +2281,198 @@ components:
           description: Allowed values for enum settings
         min: { type: integer }
         max: { type: integer }
+        zero_label:
+          type: string
+          description: 'When set, 0 is allowed besides min..max and means this (e.g. "No cap")'
         scopes:
           type: array
           items: { type: string, enum: [system, group, workspace] }
+        launch:
+          type: boolean
+          description: May be overridden per launch through `CreateSessionRequest.policy_overrides`
 
     SystemSettings:
       type: object
       required: [values]
       properties:
         values: { $ref: '#/components/schemas/PolicyValues' }
+
+    Permission:
+      type: object
+      required: [key, label, description, category]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        description: { type: string }
+        category: { type: string }
+
+    Role:
+      type: object
+      required: [id, name, description, permissions, is_system, group_ids, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        is_system: { type: boolean, description: Built-in role; its permissions cannot change and it cannot be deleted }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Groups whose members get this role
+        created_at: { type: string, format: date-time }
+
+    RoleInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    AuthProviderEndpoints:
+      type: object
+      description: URLs to configure at the identity provider
+      properties:
+        login_url: { type: string }
+        callback_url: { type: string }
+        acs_url: { type: string }
+        metadata_url: { type: string }
+        slo_url: { type: string }
+        backchannel_logout_url: { type: string }
+
+    AuthProvider:
+      type: object
+      required: [id, kind, name, slug, enabled, auto_create_users, config, has_secret, endpoints, created_at, updated_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/AuthProviderKind' }
+        name: { type: string }
+        slug: { type: string, description: Used in the SSO URLs and as the LDAP `provider` at login }
+        enabled: { type: boolean }
+        auto_create_users: { type: boolean, description: Create unknown users at their first login }
+        config:
+          type: object
+          additionalProperties: true
+          description: OidcConfig, SamlConfig or LdapConfig, by `kind`
+        has_secret: { type: boolean, description: A client secret / bind password is stored (never returned) }
+        endpoints: { $ref: '#/components/schemas/AuthProviderEndpoints' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AuthProviderInput:
+      type: object
+      properties:
+        kind: { $ref: '#/components/schemas/AuthProviderKind' }
+        name: { type: string }
+        slug: { type: string }
+        enabled: { type: boolean }
+        auto_create_users: { type: boolean }
+        config:
+          type: object
+          additionalProperties: true
+          description: OidcConfig, SamlConfig or LdapConfig, by `kind`
+        secret:
+          type: [string, 'null']
+          description: 'OIDC client secret or LDAP bind password. Leave out to keep the stored one.'
+
+    OidcConfig:
+      type: object
+      properties:
+        issuer: { type: string }
+        client_id: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+          default: [openid, profile, email]
+        username_claim: { type: string, default: preferred_username }
+        email_claim: { type: string, default: email }
+        name_claim: { type: string, default: name }
+        groups_claim: { type: string, default: groups }
+        attribute_claims:
+          type: object
+          additionalProperties: { type: string }
+          description: User attribute name → claim
+        single_logout: { type: boolean, default: true }
+
+    SamlConfig:
+      type: object
+      properties:
+        idp_metadata_url: { type: string }
+        idp_metadata_xml: { type: string }
+        username_attribute: { type: string, description: 'Empty: the NameID' }
+        email_attribute: { type: string }
+        name_attribute: { type: string }
+        groups_attribute: { type: string }
+        attribute_map:
+          type: object
+          additionalProperties: { type: string }
+          description: User attribute name → SAML attribute
+        sign_requests: { type: boolean }
+        single_logout: { type: boolean }
+        sp_certificate: { type: string, readOnly: true, description: Generated SP certificate (PEM) }
+
+    LdapConfig:
+      type: object
+      properties:
+        url: { type: string, description: 'ldap://host:389 or ldaps://host:636' }
+        start_tls: { type: boolean }
+        insecure_skip_verify: { type: boolean }
+        bind_dn: { type: string }
+        base_dn: { type: string }
+        user_filter: { type: string, default: '(&(objectClass=person)(uid={username}))' }
+        username_attribute: { type: string, default: uid }
+        email_attribute: { type: string, default: mail }
+        name_attribute: { type: string, default: cn }
+        group_attribute: { type: string, default: memberOf }
+        attribute_map:
+          type: object
+          additionalProperties: { type: string }
+          description: User attribute name → LDAP attribute
+
+    ProviderTestResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+
+    ApiKey:
+      type: object
+      required: [id, name, prefix, role_id, role_name, created_by_id, created_by_name, created_at, expires_at, last_used_at, last_used_ip, revoked_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string, description: 'Start of the key (wtui_<id>), to recognise it' }
+        role_id: { type: string }
+        role_name: { type: string }
+        created_by_id: { type: [string, 'null'] }
+        created_by_name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }
+        last_used_ip: { type: string }
+        revoked_at: { type: [string, 'null'], format: date-time }
+
+    CreateApiKeyRequest:
+      type: object
+      required: [name, role_id]
+      properties:
+        name: { type: string }
+        role_id: { type: string }
+        expires_at: { type: [string, 'null'], format: date-time }
+
+    ApiKeyCreated:
+      type: object
+      required: [api_key, key]
+      properties:
+        api_key: { $ref: '#/components/schemas/ApiKey' }
+        key: { type: string, description: 'The full key (wtui_<id>_<secret>), shown once' }
 
     ImageFamily:
       type: string
@@ -815,13 +2503,123 @@ components:
       enum: [none, dri, nvidia]
       description: 'none = software rendering and encoding; dri = Intel or AMD GPU through one DRI render node; nvidia = NVIDIA GPUs through the NVIDIA Container Toolkit'
 
+    WorkspaceKind:
+      type: string
+      enum: [container, link]
+      description: 'container = a Selkies desktop; link = a catalog tile that opens `link_url`'
+
+    BannerLevel:
+      type: string
+      enum: [info, warning, critical]
+
+    Banner:
+      type: object
+      required: [text, level]
+      properties:
+        text: { type: string, description: 'Empty: no banner' }
+        level: { $ref: '#/components/schemas/BannerLevel' }
+
+    ProfileMode:
+      type: string
+      enum: ['off', enforced, opt_in]
+      description: |
+        off = no persistent profile; enforced = /config always kept in a per-user volume;
+        opt_in = the user chooses at launch. With a profile, a user can run one session of the workspace at a time.
+
+    NetworkChoice:
+      type: string
+      enum: [all, user]
+      description: 'all = sessions join every network in `networks`; user = the user picks one at launch'
+
+    ExecHook:
+      type: object
+      required: [command, user, timeout_seconds]
+      properties:
+        command: { type: string, description: Shell command (run with sh -c) }
+        user: { type: string, enum: [root, user] }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 600, default: 60 }
+
+    ExecHooks:
+      type: object
+      description: Commands run in the container at session events
+      properties:
+        first_launch:
+          description: Once, after the container first starts
+          oneOf:
+            - $ref: '#/components/schemas/ExecHook'
+            - type: 'null'
+        assign:
+          description: When a user is assigned to the session (each connect)
+          oneOf:
+            - $ref: '#/components/schemas/ExecHook'
+            - type: 'null'
+        go:
+          description: When the session becomes ready and after it resumes
+          oneOf:
+            - $ref: '#/components/schemas/ExecHook'
+            - type: 'null'
+
+    LaunchFieldType:
+      type: string
+      enum: [text, select, checkbox]
+
+    LaunchField:
+      type: object
+      required: [key, label, description, type, options, required, default, env, max_length]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        description: { type: string }
+        type: { $ref: '#/components/schemas/LaunchFieldType' }
+        options:
+          type: array
+          items: { type: string }
+          description: Choices of a select field
+        required: { type: boolean }
+        default: { type: string, description: 'Default value ("true"/"false" for a checkbox)' }
+        env: { type: string, description: 'Environment variable that receives the value (empty: none)' }
+        max_length: { type: integer, description: '0 = no limit' }
+
+    RunOverride:
+      type: object
+      description: Extra Docker run options for session containers
+      properties:
+        env:
+          type: object
+          additionalProperties: { type: string }
+        hostname: { type: string }
+        dns:
+          type: array
+          items: { type: string }
+        dns_search:
+          type: array
+          items: { type: string }
+        extra_hosts:
+          type: array
+          items: { type: string }
+          description: host:ip entries
+        tmpfs:
+          type: object
+          additionalProperties: { type: string }
+          description: Mount path → tmpfs options (e.g. size=64m)
+
+    DockerNetwork:
+      type: object
+      required: [name, driver, internal]
+      properties:
+        name: { type: string }
+        driver: { type: string }
+        internal: { type: boolean }
+
     Workspace:
       type: object
-      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at]
+      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice]
       properties:
         id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/WorkspaceKind' }
         name: { type: string }
         description: { type: string }
+        link_url: { type: string, description: 'URL a link workspace opens (empty for containers)' }
         image: { type: string, description: 'Image reference with tag, e.g. lscr.io/linuxserver/webtop:ubuntu-xfce' }
         image_digest: { type: [string, 'null'], description: 'Pinned digest (sha256:...) that sessions launch' }
         image_status: { $ref: '#/components/schemas/ImageStatus' }
@@ -843,13 +2641,26 @@ components:
         memory_mb: { type: integer, description: '0 = unlimited' }
         shm_mb: { type: integer }
         pids_limit: { type: integer, description: '0 = unlimited' }
-        persistent_profile: { type: boolean, description: Keep /config in a per-user volume across sessions. A user can then run one session of this workspace at a time. }
+        profile_mode: { $ref: '#/components/schemas/ProfileMode' }
         gpu: { $ref: '#/components/schemas/GPUKind' }
         gpu_device:
           type: string
           description: 'Which GPU. dri: a render node on the Docker host, e.g. /dev/dri/renderD129 (empty: /dev/dri/renderD128). nvidia: GPU indexes or UUIDs separated by commas, e.g. 0,1 (empty: all GPUs). Always empty for none.'
         force_wayland: { type: boolean, description: 'Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack' }
         enabled: { type: boolean }
+        hidden: { type: boolean, description: Left out of the catalog (still launchable through the API) }
+        banner: { $ref: '#/components/schemas/Banner' }
+        exec_hooks: { $ref: '#/components/schemas/ExecHooks' }
+        launch_form:
+          type: array
+          items: { $ref: '#/components/schemas/LaunchField' }
+          description: Fields the user fills in before launch
+        run_override: { $ref: '#/components/schemas/RunOverride' }
+        networks:
+          type: array
+          items: { type: string }
+          description: Docker networks sessions join (empty = the default session network)
+        network_choice: { $ref: '#/components/schemas/NetworkChoice' }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:
           type: array
@@ -863,8 +2674,10 @@ components:
     WorkspaceInput:
       type: object
       properties:
+        kind: { $ref: '#/components/schemas/WorkspaceKind' }
         name: { type: string }
         description: { type: string }
+        link_url: { type: string }
         image: { type: string }
         family: { $ref: '#/components/schemas/ImageFamily' }
         categories:
@@ -875,13 +2688,24 @@ components:
         memory_mb: { type: integer, minimum: 0 }
         shm_mb: { type: integer, minimum: 64 }
         pids_limit: { type: integer, minimum: 0 }
-        persistent_profile: { type: boolean }
+        profile_mode: { $ref: '#/components/schemas/ProfileMode' }
         gpu: { $ref: '#/components/schemas/GPUKind' }
         gpu_device:
           type: string
           description: 'Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default'
         force_wayland: { type: boolean }
         enabled: { type: boolean }
+        hidden: { type: boolean }
+        banner: { $ref: '#/components/schemas/Banner' }
+        exec_hooks: { $ref: '#/components/schemas/ExecHooks' }
+        launch_form:
+          type: array
+          items: { $ref: '#/components/schemas/LaunchField' }
+        run_override: { $ref: '#/components/schemas/RunOverride' }
+        networks:
+          type: array
+          items: { type: string }
+        network_choice: { $ref: '#/components/schemas/NetworkChoice' }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:
           type: array
@@ -907,25 +2731,47 @@ components:
 
     CatalogItem:
       type: object
-      required: [id, name, description, categories, thumbnail_url, family, available]
+      required: [id, name, description, categories, thumbnail_url, family, available, kind, link_url, banner, launch_form, network_choice, networks, profile_mode, profile_exists]
       properties:
         id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/WorkspaceKind' }
         name: { type: string }
         description: { type: string }
+        link_url: { type: string, description: 'Link workspaces: open this URL in a new tab' }
         categories:
           type: array
           items: { type: string }
         thumbnail_url: { type: string }
         family: { $ref: '#/components/schemas/ImageFamily' }
         available: { type: boolean, description: False while the image is not pulled yet }
+        banner: { $ref: '#/components/schemas/Banner' }
+        launch_form:
+          type: array
+          items: { $ref: '#/components/schemas/LaunchField' }
+        network_choice: { $ref: '#/components/schemas/NetworkChoice' }
+        networks:
+          type: array
+          items: { type: string }
+          description: Networks to choose from (only filled when `network_choice` = `user`)
+        profile_mode: { $ref: '#/components/schemas/ProfileMode' }
+        profile_exists: { type: boolean, description: The user already has a persistent profile of this workspace }
 
     SessionState:
       type: string
-      enum: [requested, pulling, creating, starting, ready, terminating, terminated, error]
+      enum: [requested, pulling, creating, starting, ready, stopping, stopped, paused, terminating, terminated, error]
+
+    SessionAccess:
+      type: string
+      enum: [owner, controller, viewer, admin]
+      description: 'How the caller may use the session: its owner, a participant with keyboard/mouse (controller) or watch-only (viewer), or an administrator who reached it through a permission (admin; for example an API key listing another user''s sessions)'
+
+    SharingMode:
+      type: string
+      enum: ['off', view, control]
 
     Session:
       type: object
-      required: [id, workspace_id, workspace_name, thumbnail_url, user_id, username, state, created_at, connections]
+      required: [id, workspace_id, workspace_name, thumbnail_url, user_id, username, state, created_at, connections, access, share_id, paused_at, stopped_at, ended_at, end_reason, sharing, sharing_links, sharing_guest_links, can_share, shares_active, banner, persistent_profile, network, idle_disconnect, launch_values]
       properties:
         id: { type: string }
         workspace_id: { type: [string, 'null'], format: uuid }
@@ -938,6 +2784,10 @@ components:
         created_at: { type: string, format: date-time }
         ready_at: { type: [string, 'null'], format: date-time }
         last_activity_at: { type: [string, 'null'], format: date-time }
+        paused_at: { type: [string, 'null'], format: date-time }
+        stopped_at: { type: [string, 'null'], format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        end_reason: { type: [string, 'null'], description: 'Why the session ended, e.g. user, admin, expired, idle' }
         expires_at:
           type: [string, 'null']
           format: date-time
@@ -945,6 +2795,23 @@ components:
         connections: { type: integer, description: Open stream connections through the gateway }
         language: { type: string, description: 'LC_ALL passed to the session, e.g. en_US.UTF-8 (empty: image default)' }
         timezone: { type: string, description: 'TZ passed to the session (empty: image default)' }
+        access: { $ref: '#/components/schemas/SessionAccess' }
+        share_id: { type: [string, 'null'], description: 'The share that grants a participant access' }
+        sharing: { $ref: '#/components/schemas/SharingMode' }
+        sharing_links: { type: boolean, description: Share links are allowed }
+        sharing_guest_links: { type: boolean, description: Share links without login are allowed }
+        can_share: { type: boolean, description: The caller may share this session }
+        shares_active: { type: integer }
+        banner:
+          oneOf:
+            - $ref: '#/components/schemas/Banner'
+            - type: 'null'
+        persistent_profile: { type: boolean, description: The session mounts the user's persistent profile }
+        network: { type: [string, 'null'], description: Network chosen at launch }
+        idle_disconnect: { type: integer, description: 'Seconds without input before viewers are disconnected (0 = off)' }
+        launch_values:
+          type: object
+          additionalProperties: { type: string }
         policy:
           $ref: '#/components/schemas/PolicyValues'
           description: Resolved policy frozen at launch
@@ -956,9 +2823,276 @@ components:
         workspace_id: { type: string, format: uuid }
         language: { type: string, description: 'Browser language, e.g. en-US (passed as LC_ALL)' }
         timezone: { type: string, description: 'IANA time zone, e.g. Europe/Paris (passed as TZ)' }
+        launch_values:
+          type: object
+          additionalProperties: { type: string }
+          description: Values of the workspace's launch form, by field key
+        network: { type: string, description: 'Network to join (workspaces with network_choice = user)' }
+        persistent_profile: { type: boolean, description: 'Use the persistent profile (opt_in workspaces)' }
+        user_id: { type: string, format: uuid, description: 'Launch for this user (needs sessions.launch_for_user; required with an API key)' }
+        policy_overrides:
+          $ref: '#/components/schemas/PolicyValues'
+          description: Per-launch policy values (keys with `launch` = true; needs sessions.launch_for_user)
 
     ConnectResponse:
       type: object
       required: [url]
       properties:
         url: { type: string, description: Open in a new tab or an iframe }
+
+    SessionEvent:
+      type: object
+      required: [id, ts, type, actor_name, data]
+      properties:
+        id: { type: integer }
+        ts: { type: string, format: date-time }
+        type: { type: string, description: 'e.g. created, ready, connected, paused, shared, shadow.start' }
+        actor_name: { type: string }
+        data:
+          type: object
+          additionalProperties: true
+
+    ExecRequest:
+      type: object
+      required: [command]
+      properties:
+        command: { type: string }
+        user: { type: string, enum: [root, user], description: 'Default: user' }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 600, description: 'Default: 60' }
+
+    ExecResult:
+      type: object
+      required: [exit_code, output]
+      properties:
+        exit_code: { type: integer }
+        output: { type: string, description: Combined stdout and stderr (truncated) }
+
+    ShareKind:
+      type: string
+      enum: [user, link, shadow]
+
+    ShareMode:
+      type: string
+      enum: [view, control]
+
+    Share:
+      type: object
+      required: [id, session_id, kind, mode, user_id, username, label, require_login, created_by_name, created_at, expires_at, revoked_at, last_used_at, active]
+      properties:
+        id: { type: string }
+        session_id: { type: string }
+        kind: { $ref: '#/components/schemas/ShareKind' }
+        mode: { $ref: '#/components/schemas/ShareMode' }
+        user_id: { type: [string, 'null'] }
+        username: { type: [string, 'null'] }
+        label: { type: string }
+        require_login: { type: boolean }
+        created_by_name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }
+        active: { type: boolean, description: Not revoked and not expired }
+
+    CreateShareRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/ShareMode' }
+        user_id: { type: string, format: uuid }
+        username: { type: string }
+        link: { type: boolean, description: Create a share link instead of sharing with a user }
+        require_login: { type: boolean, description: 'Link users must sign in (default true)' }
+        expires_in: { type: integer, description: Lifetime in seconds (capped by sharing_max_lifetime) }
+        label: { type: string }
+
+    ShareCreated:
+      type: object
+      required: [share, url]
+      properties:
+        share: { $ref: '#/components/schemas/Share' }
+        url:
+          type: [string, 'null']
+          description: 'Link to send (`<origin>/share#<token>`), link shares only; shown once'
+
+    ShareRedeemed:
+      type: object
+      required: [url, session_id, workspace_name, owner, mode]
+      properties:
+        url: { type: string, description: One-time URL of the desktop }
+        session_id: { type: string }
+        workspace_name: { type: string }
+        owner: { type: string }
+        mode: { $ref: '#/components/schemas/ShareMode' }
+
+    SessionHistoryPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Session' }
+        total: { type: integer }
+
+    AdminSessionDetail:
+      type: object
+      required: [session, participants, events]
+      properties:
+        session: { $ref: '#/components/schemas/Session' }
+        participants:
+          type: array
+          items: { $ref: '#/components/schemas/Share' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/SessionEvent' }
+
+    ShadowRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/ShareMode' }
+        reason: { type: string, description: Shown to the user and stored in the audit log }
+
+    ShadowStarted:
+      type: object
+      required: [url, participant]
+      properties:
+        url: { type: string }
+        participant: { $ref: '#/components/schemas/Share' }
+
+    Profile:
+      type: object
+      required: [workspace_id, workspace_name, user_id, username, volume, created_at, in_use]
+      properties:
+        workspace_id: { type: string }
+        workspace_name: { type: string }
+        user_id: { type: string }
+        username: { type: string }
+        volume: { type: string, description: Docker volume name }
+        created_at: { type: [string, 'null'], format: date-time }
+        in_use: { type: boolean, description: A session currently mounts it }
+
+    MappingScope:
+      type: string
+      enum: [system, group, workspace, user]
+
+    MappingKind:
+      type: string
+      enum: [volume, file]
+
+    MappingVolume:
+      type: object
+      required: [source_type, source, target, read_only]
+      properties:
+        source_type: { type: string, enum: [volume, bind] }
+        source: { type: string, description: 'Volume name or host path; templates allowed' }
+        target: { type: string, description: 'Path in the container; templates allowed' }
+        read_only: { type: boolean }
+
+    MappingFile:
+      type: object
+      required: [target, content, mode, owner]
+      properties:
+        target: { type: string, description: 'Path in the container; templates allowed' }
+        content: { type: string, description: Templates allowed }
+        mode: { type: string, description: 'Octal permissions, e.g. "0644"' }
+        owner: { type: string, enum: [root, user] }
+
+    Mapping:
+      type: object
+      description: |
+        A volume or file added to sessions in the scope. Templates in source,
+        target and content: `{username} {user_id} {email} {workspace_id}
+        {session_id} {attr:NAME}`.
+      required: [id, scope, scope_id, kind, name, enabled, volume, file, created_at, updated_at]
+      properties:
+        id: { type: string }
+        scope: { $ref: '#/components/schemas/MappingScope' }
+        scope_id: { type: [string, 'null'], description: 'Group, workspace or user id (null for system)' }
+        kind: { $ref: '#/components/schemas/MappingKind' }
+        name: { type: string }
+        enabled: { type: boolean }
+        volume:
+          oneOf:
+            - $ref: '#/components/schemas/MappingVolume'
+            - type: 'null'
+        file:
+          oneOf:
+            - $ref: '#/components/schemas/MappingFile'
+            - type: 'null'
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    MappingInput:
+      type: object
+      properties:
+        scope: { $ref: '#/components/schemas/MappingScope' }
+        scope_id: { type: [string, 'null'] }
+        kind: { $ref: '#/components/schemas/MappingKind' }
+        name: { type: string }
+        enabled: { type: boolean }
+        volume:
+          oneOf:
+            - $ref: '#/components/schemas/MappingVolume'
+            - type: 'null'
+        file:
+          oneOf:
+            - $ref: '#/components/schemas/MappingFile'
+            - type: 'null'
+
+    AuditEntry:
+      type: object
+      required: [id, ts, actor_id, actor_name, action, target, ip, data]
+      properties:
+        id: { type: integer }
+        ts: { type: string, format: date-time }
+        actor_id: { type: [string, 'null'] }
+        actor_name: { type: string }
+        action: { type: string, description: 'e.g. user.create, session.shadow, desktop.clipboard.send' }
+        target: { type: string }
+        ip: { type: string }
+        data:
+          type: object
+          additionalProperties: true
+
+    AuditPage:
+      type: object
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEntry' }
+        next_before:
+          type: [integer, 'null']
+          description: Pass as `before` for the next page; null on the last page
+
+    LaunchesPerDay:
+      type: object
+      required: [date, launches]
+      properties:
+        date: { type: string, format: date, description: YYYY-MM-DD }
+        launches: { type: integer }
+
+    TopWorkspace:
+      type: object
+      required: [workspace_id, workspace_name, launches]
+      properties:
+        workspace_id: { type: [string, 'null'] }
+        workspace_name: { type: string }
+        launches: { type: integer }
+
+    Stats:
+      type: object
+      required: [sessions_running, sessions_paused, sessions_stopped, users_total, users_active_today, launches_per_day, top_workspaces]
+      properties:
+        sessions_running: { type: integer }
+        sessions_paused: { type: integer }
+        sessions_stopped: { type: integer }
+        users_total: { type: integer }
+        users_active_today: { type: integer }
+        launches_per_day:
+          type: array
+          items: { $ref: '#/components/schemas/LaunchesPerDay' }
+        top_workspaces:
+          type: array
+          items: { $ref: '#/components/schemas/TopWorkspace' }

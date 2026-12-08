@@ -7,9 +7,9 @@ them, so they are answered against the Selkies version current at that time.
 | Spike | Question | Result |
 |---|---|---|
 | [S1](s1-proxy.md) | Selkies behind our Go proxy, subdomain and `SUBFOLDER` routing | **Done**: works in both modes over HTTPS, including WebSocket streaming and audio |
-| S2 | Selkies secure mode / sharing tokens | Deferred to Phase 2 (sharing). Until then every Selkies sharing feature is forced off. |
+| [S2](s2-secure-mode.md) | Selkies secure mode / sharing tokens | **Done** (Phase 2): per-participant tokens provisioned by the manager; revocation closes a client in ~6 ms; the table must be re-sent after every start |
 | [S3](s3-policy-matrix.md) | Policy env vars and `\|locked` per image | **Done**: matrix verified on 6 images (2 desktops, 4 apps; Ubuntu, Debian and Alpine bases); fixtures in `test/integration/testdata` |
-| [S4](s4-lifecycle.md) | Start times, readiness signal, sizing | **Done** for start/readiness/sizing; pause and stop/start deferred to Phase 2 (those features land there) |
+| [S4](s4-lifecycle.md) | Start times, readiness signal, sizing, pause, stop/start | **Done**: start ~3.5–4 s; pause/resume ~0.04 s; stop ~4 s; start → ready ~2.3 s (Phase 2) |
 | S5 | Recording | Deferred to Phase 3 (recording) |
-| S6 | Input-idle detection | Deferred to Phase 2 (idle disconnect). v0.1 expires sessions by open connections (keepalive) |
+| [S6](s6-idle.md) | Input-idle detection | **Done** (Phase 2): the gateway classifies client→server WebSocket messages; input prefixes are known and stable |
 | S7 | Gateway-served pinned Selkies client | Deferred. Subdomain routing (ADR 0004) removes the risk it addresses; S7 matters only for hardening path mode |

@@ -1,12 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap, unwrapVoid } from './client';
-import { qk } from './keys';
+import { qk, type HistoryParams } from './keys';
 import type {
   CreateUserRequest,
   Group,
   GroupInput,
   PolicyValues,
   RegistryEntry,
+  ShareMode,
   UpdateUserRequest,
   User,
   Workspace,
@@ -17,11 +18,12 @@ const path = (id: string) => ({ params: { path: { id } } });
 
 /* ---------- Policy definitions & system settings ---------- */
 
-export function usePolicyDefinitions() {
+export function usePolicyDefinitions(enabled = true) {
   return useQuery({
     queryKey: qk.admin.policyDefinitions,
     queryFn: () => unwrap(api.GET('/admin/policy-definitions')),
     staleTime: 5 * 60_000,
+    enabled,
   });
 }
 
@@ -42,8 +44,8 @@ export function useSaveSystemSettings() {
 
 /* ---------- Users ---------- */
 
-export function useUsers() {
-  return useQuery({ queryKey: qk.admin.users, queryFn: () => unwrap(api.GET('/admin/users')) });
+export function useUsers(enabled = true) {
+  return useQuery({ queryKey: qk.admin.users, queryFn: () => unwrap(api.GET('/admin/users')), enabled });
 }
 
 function useUserListUpdater() {
@@ -96,6 +98,15 @@ export function useUnlockUser() {
   });
 }
 
+export function useResetUserMfa() {
+  const update = useUserListUpdater();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.POST('/admin/users/{id}/mfa/reset', path(id))),
+    onSuccess: update,
+    meta: { silent: true },
+  });
+}
+
 export function useDeleteUser() {
   const qc = useQueryClient();
   return useMutation({
@@ -112,8 +123,8 @@ export function useDeleteUser() {
 
 /* ---------- Groups ---------- */
 
-export function useGroups() {
-  return useQuery({ queryKey: qk.admin.groups, queryFn: () => unwrap(api.GET('/admin/groups')) });
+export function useGroups(enabled = true) {
+  return useQuery({ queryKey: qk.admin.groups, queryFn: () => unwrap(api.GET('/admin/groups')), enabled });
 }
 
 export function useGroup(id: string | undefined) {
@@ -169,10 +180,11 @@ export function useDeleteGroup() {
 
 /* ---------- Workspaces ---------- */
 
-export function useWorkspaces(options: { pollWhilePulling?: boolean } = {}) {
+export function useWorkspaces(options: { pollWhilePulling?: boolean; enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.admin.workspaces,
     queryFn: () => unwrap(api.GET('/admin/workspaces')),
+    enabled: options.enabled ?? true,
     refetchInterval: (q) =>
       options.pollWhilePulling && q.state.data?.some((w) => w.image_status === 'pulling') ? 2_000 : false,
   });
@@ -250,6 +262,15 @@ export function useCheckWorkspaceUpdate() {
   });
 }
 
+export function useDockerNetworks(enabled = true) {
+  return useQuery({
+    queryKey: qk.admin.dockerNetworks,
+    queryFn: () => unwrap(api.GET('/admin/docker-networks')),
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
 /* ---------- Registry ---------- */
 
 export function useRegistry() {
@@ -284,20 +305,69 @@ export function useInstallRegistryEntry() {
 
 export function useAllSessions() {
   return useQuery({
-    queryKey: qk.admin.sessions,
+    queryKey: qk.admin.sessionsLive,
     queryFn: () => unwrap(api.GET('/admin/sessions')),
     refetchInterval: 5_000,
   });
 }
 
-export function useTerminateSession() {
+export function useSessionHistory(params: HistoryParams) {
+  return useQuery({
+    queryKey: qk.admin.sessionHistory(params),
+    queryFn: () =>
+      unwrap(
+        api.GET('/admin/sessions/history', {
+          params: { query: { limit: params.limit, offset: params.offset, q: params.q || undefined } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAdminSession(id: string) {
+  return useQuery({
+    queryKey: qk.admin.sessionDetail(id),
+    queryFn: () => unwrap(api.GET('/admin/sessions/{id}', { params: { path: { id } } })),
+    refetchInterval: 5_000,
+  });
+}
+
+function useAdminSessionSideEffects() {
   const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: qk.admin.sessions });
+    void qc.invalidateQueries({ queryKey: qk.sessions });
+  };
+}
+
+export function useTerminateSession() {
+  const after = useAdminSessionSideEffects();
   return useMutation({
     mutationFn: (id: string) => unwrap(api.DELETE('/admin/sessions/{id}', { params: { path: { id } } })),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: qk.admin.sessions });
-      void qc.invalidateQueries({ queryKey: qk.sessions });
-    },
+    onSuccess: after,
     meta: { silent: true },
+  });
+}
+
+export function useShadowSession() {
+  const after = useAdminSessionSideEffects();
+  return useMutation({
+    mutationFn: ({ id, mode, reason }: { id: string; mode: ShareMode; reason?: string }) =>
+      unwrap(api.POST('/admin/sessions/{id}/shadow', { params: { path: { id } }, body: { mode, reason } })),
+    onSuccess: after,
+    meta: { silent: true },
+  });
+}
+
+export function useRevokeParticipant() {
+  const after = useAdminSessionSideEffects();
+  return useMutation({
+    mutationFn: ({ sessionId, participantId }: { sessionId: string; participantId: string }) =>
+      unwrapVoid(
+        api.DELETE('/admin/sessions/{id}/participants/{pid}', {
+          params: { path: { id: sessionId, pid: participantId } },
+        }),
+      ),
+    onSuccess: after,
   });
 }

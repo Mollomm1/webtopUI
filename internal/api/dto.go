@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"time"
 
 	"webtopui/internal/policy"
@@ -20,6 +21,18 @@ type userJSON struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	LastLoginAt        *time.Time `json:"last_login_at"`
 	GroupIDs           []string   `json:"group_ids"`
+
+	Realm        string            `json:"realm"`
+	ProviderID   *string           `json:"provider_id"`
+	ProviderName *string           `json:"provider_name"`
+	Attributes   map[string]string `json:"attributes"`
+	MFA          mfaSummary        `json:"mfa"`
+}
+
+type mfaSummary struct {
+	TOTP          bool `json:"totp"`
+	WebAuthn      int  `json:"webauthn"`
+	RecoveryCodes int  `json:"recovery_codes"`
 }
 
 func toUserJSON(u *store.User) userJSON {
@@ -27,6 +40,11 @@ func toUserJSON(u *store.User) userJSON {
 		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Email: u.Email, Role: u.Role,
 		Disabled: u.Disabled, Locked: u.Locked(time.Now()), MustChangePassword: u.MustChangePassword,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt, GroupIDs: u.GroupIDs,
+		Realm: u.Realm, ProviderID: u.ProviderID, ProviderName: u.ProviderName, Attributes: u.Attributes,
+		MFA: mfaSummary{TOTP: u.TOTPSecretEnc != nil, WebAuthn: u.WebAuthnCount, RecoveryCodes: u.RecoveryCount},
+	}
+	if j.Attributes == nil {
+		j.Attributes = map[string]string{}
 	}
 	if j.Locked {
 		j.LockedUntil = u.LockedUntil
@@ -38,22 +56,30 @@ func toUserJSON(u *store.User) userJSON {
 }
 
 type groupJSON struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Description  string        `json:"description"`
-	Priority     int           `json:"priority"`
-	AutoAddUsers bool          `json:"auto_add_users"`
-	IsSystem     bool          `json:"is_system"`
-	Settings     policy.Values `json:"settings"`
-	MemberIDs    []string      `json:"member_ids"`
-	WorkspaceIDs []string      `json:"workspace_ids"`
-	CreatedAt    time.Time     `json:"created_at"`
+	ID           string               `json:"id"`
+	Name         string               `json:"name"`
+	Description  string               `json:"description"`
+	Priority     int                  `json:"priority"`
+	AutoAddUsers bool                 `json:"auto_add_users"`
+	IsSystem     bool                 `json:"is_system"`
+	Settings     policy.Values        `json:"settings"`
+	MemberIDs    []string             `json:"member_ids"`
+	WorkspaceIDs []string             `json:"workspace_ids"`
+	RoleIDs      []string             `json:"role_ids"`
+	SSOMappings  []store.GroupMapping `json:"sso_mappings"`
+	CreatedAt    time.Time            `json:"created_at"`
 }
 
 func toGroupJSON(g *store.Group) groupJSON {
 	j := groupJSON{ID: g.ID, Name: g.Name, Description: g.Description, Priority: g.Priority,
 		AutoAddUsers: g.AutoAddUsers, IsSystem: g.IsSystem, Settings: g.Settings, MemberIDs: g.MemberIDs,
-		WorkspaceIDs: g.WorkspaceIDs, CreatedAt: g.CreatedAt}
+		WorkspaceIDs: g.WorkspaceIDs, RoleIDs: g.RoleIDs, SSOMappings: g.SSOMappings, CreatedAt: g.CreatedAt}
+	if j.RoleIDs == nil {
+		j.RoleIDs = []string{}
+	}
+	if j.SSOMappings == nil {
+		j.SSOMappings = []store.GroupMapping{}
+	}
 	if j.Settings == nil {
 		j.Settings = policy.Values{}
 	}
@@ -73,13 +99,21 @@ type workspaceJSON struct {
 }
 
 type catalogItemJSON struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	Categories   []string `json:"categories"`
-	ThumbnailURL string   `json:"thumbnail_url"`
-	Family       string   `json:"family"`
-	Available    bool     `json:"available"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Description   string              `json:"description"`
+	Categories    []string            `json:"categories"`
+	ThumbnailURL  string              `json:"thumbnail_url"`
+	Family        string              `json:"family"`
+	Available     bool                `json:"available"`
+	Kind          string              `json:"kind"`
+	LinkURL       string              `json:"link_url"`
+	Banner        store.Banner        `json:"banner"`
+	LaunchForm    []store.LaunchField `json:"launch_form"`
+	NetworkChoice string              `json:"network_choice"`
+	Networks      []string            `json:"networks"`
+	ProfileMode   string              `json:"profile_mode"`
+	ProfileExists bool                `json:"profile_exists"`
 }
 
 type sessionJSON struct {
@@ -99,19 +133,64 @@ type sessionJSON struct {
 	Language       string        `json:"language"`
 	Timezone       string        `json:"timezone"`
 	Policy         policy.Values `json:"policy,omitempty"`
+
+	Access            string            `json:"access"`
+	ShareID           *string           `json:"share_id"`
+	PausedAt          *time.Time        `json:"paused_at"`
+	StoppedAt         *time.Time        `json:"stopped_at"`
+	EndedAt           *time.Time        `json:"ended_at"`
+	EndReason         *string           `json:"end_reason"`
+	Sharing           string            `json:"sharing"`
+	SharingLinks      bool              `json:"sharing_links"`
+	SharingGuestLinks bool              `json:"sharing_guest_links"`
+	CanShare          bool              `json:"can_share"`
+	SharesActive      int               `json:"shares_active"`
+	Banner            *store.Banner     `json:"banner"`
+	PersistentProfile bool              `json:"persistent_profile"`
+	Network           *string           `json:"network"`
+	IdleDisconnect    int               `json:"idle_disconnect"`
+	LaunchValues      map[string]string `json:"launch_values"`
 }
 
-func (a *API) toSessionJSON(s *store.Session, withPolicy bool) sessionJSON {
+// toSessionJSON renders s for a caller with access (owner, controller,
+// viewer or admin); p is the caller's share when it is a participant.
+func (a *API) toSessionJSON(ctx context.Context, s *store.Session, access string, p *store.Participant, withPolicy bool) sessionJSON {
 	conns := a.mgr.Tracker.Count(s.ID)
 	j := sessionJSON{
 		ID: s.ID, WorkspaceID: s.WorkspaceID, WorkspaceName: s.WorkspaceName, ThumbnailURL: s.ThumbnailURL,
 		UserID: s.UserID, Username: s.Username, State: s.State, Error: s.Error, CreatedAt: s.CreatedAt,
 		ReadyAt: s.ReadyAt, Connections: conns, Language: s.Language, Timezone: s.Timezone,
+		Access: access, PausedAt: s.PausedAt, StoppedAt: s.StoppedAt, EndedAt: s.EndedAt, EndReason: s.EndReason,
+		PersistentProfile: s.ProfileVolume != "", Network: s.Network, LaunchValues: map[string]string{},
+	}
+	if p != nil {
+		j.ShareID = &p.ID
 	}
 	if s.State == store.StateReady {
 		la := s.LastActivityAt
 		j.LastActivityAt = &la
 		j.ExpiresAt = s.ExpiresAt(conns > 0)
+	}
+	if s.Banner.Text != "" {
+		b := s.Banner
+		j.Banner = &b
+	}
+	r := policy.FromValues(s.ResolvedPolicy)
+	j.Sharing, j.SharingLinks, j.SharingGuestLinks = r.String(policy.Sharing), r.Bool(policy.SharingLinks), r.Bool(policy.SharingGuestLinks)
+	if !s.Secure() {
+		j.Sharing = policy.SharingOff
+	}
+	j.IdleDisconnect = r.Int(policy.IdleDisconnect)
+	j.CanShare = access == accessOwner && j.Sharing != policy.SharingOff && s.Running()
+	if access == accessOwner || access == accessAdmin {
+		if s.LaunchValues != nil {
+			j.LaunchValues = s.LaunchValues
+		}
+		if s.Secure() && s.Running() {
+			if n, err := a.st.CountActiveShares(ctx, s.ID); err == nil {
+				j.SharesActive = n
+			}
+		}
 	}
 	if withPolicy {
 		j.Policy = s.ResolvedPolicy

@@ -84,6 +84,8 @@ func TestEnvGolden(t *testing.T) {
 		"clipboard_out_download_only": {ClipboardUp: false, ClipboardDown: true, Uploads: false, Downloads: true,
 			Microphone: true, Webcam: true, Sudo: true, AppInstall: true},
 		"kiosk": {Kiosk: true},
+		"streaming_watermark": {StreamingEncoder: "h264enc", MaxFramerate: 30, MaxVideoBitrate: 4000,
+			MultiMonitor: false, Watermark: true, WatermarkLocation: "bottom_right"},
 	}
 	update := os.Getenv("UPDATE_GOLDEN") != ""
 	for name, ws := range cases {
@@ -155,5 +157,27 @@ func TestDefsAreConsistent(t *testing.T) {
 	}
 	if !reflect.DeepEqual(len(byKey), len(Defs)) {
 		t.Error("index out of sync")
+	}
+}
+
+func TestZeroLabelAndLaunchLayer(t *testing.T) {
+	v, errs := Validate(ScopeWorkspace, map[string]any{IdleDisconnect: 0.0, MaxFramerate: 30.0})
+	if errs != nil || v[IdleDisconnect] != 0 || v[MaxFramerate] != 30 {
+		t.Fatalf("zero-label values: %v %v", v, errs)
+	}
+	if _, errs := Validate(ScopeWorkspace, map[string]any{IdleDisconnect: 30.0, MaxFramerate: 4.0}); len(errs) != 2 {
+		t.Fatalf("values between 0 and min must fail: %v", errs)
+	}
+	lv, errs := ValidateLaunch(map[string]any{SessionTimeLimit: 600.0, Sudo: true})
+	if _, ok := errs[Sudo]; !ok || len(lv) != 1 {
+		t.Fatalf("only launch keys may be overridden: %v %v", lv, errs)
+	}
+	r := ResolveLaunch(nil, nil, Values{SessionTimeLimit: 60}, lv)
+	if r.Int(SessionTimeLimit) != 600 || r.Source[SessionTimeLimit] != "launch" {
+		t.Fatalf("launch layer: %v %v", r.Values[SessionTimeLimit], r.Source[SessionTimeLimit])
+	}
+	r = FromValues(Values{Sudo: true})
+	if !r.Bool(Sudo) || r.String(KeepaliveAction) != ActionDelete {
+		t.Fatalf("FromValues must fill defaults: %v", r.Values)
 	}
 }

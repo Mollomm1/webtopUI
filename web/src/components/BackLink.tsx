@@ -6,7 +6,14 @@ export function BackLink({
   to,
   children,
 }: {
-  to: '/admin/groups' | '/admin/workspaces' | '/admin/users' | '/';
+  to:
+    | '/admin/groups'
+    | '/admin/workspaces'
+    | '/admin/users'
+    | '/admin/roles'
+    | '/admin/auth-providers'
+    | '/admin/sessions'
+    | '/';
   children: ReactNode;
 }) {
   return (

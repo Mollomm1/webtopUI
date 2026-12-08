@@ -20,21 +20,28 @@ type Group struct {
 	Settings     policy.Values `json:"settings"`
 	MemberIDs    []string      `json:"member_ids"`
 	WorkspaceIDs []string      `json:"workspace_ids"`
-	CreatedAt    time.Time     `json:"created_at"`
+	RoleIDs      []string      `json:"role_ids"`
+	SSOMappings  []GroupMapping
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 const groupCols = `g.id, g.name, g.description, g.priority, g.auto_add_users, g.is_system, g.settings, g.created_at,
 	coalesce((select array_agg(m.user_id::text order by m.user_id) from group_members m where m.group_id = g.id), '{}'),
-	coalesce((select array_agg(w.workspace_id::text order by w.workspace_id) from workspace_groups w where w.group_id = g.id), '{}')`
+	coalesce((select array_agg(w.workspace_id::text order by w.workspace_id) from workspace_groups w where w.group_id = g.id), '{}'),
+	coalesce((select array_agg(r.role_id::text order by r.role_id) from group_roles r where r.group_id = g.id), '{}'),
+	coalesce((select jsonb_agg(jsonb_build_object('provider_id', x.provider_id, 'value', x.value) order by x.provider_id, x.value)
+		from group_mappings x where x.group_id = g.id), '[]')`
 
 func scanGroup(r pgx.Row) (*Group, error) {
 	var g Group
-	var settings []byte
+	var settings, maps []byte
 	if err := r.Scan(&g.ID, &g.Name, &g.Description, &g.Priority, &g.AutoAddUsers, &g.IsSystem, &settings,
-		&g.CreatedAt, &g.MemberIDs, &g.WorkspaceIDs); err != nil {
+		&g.CreatedAt, &g.MemberIDs, &g.WorkspaceIDs, &g.RoleIDs, &maps); err != nil {
 		return nil, mapErr(err)
 	}
 	g.Settings = decodeValues(policy.ScopeGroup, settings)
+	g.SSOMappings = []GroupMapping{}
+	_ = json.Unmarshal(maps, &g.SSOMappings)
 	return &g, nil
 }
 
@@ -81,6 +88,7 @@ type GroupPatch struct {
 	Settings     *policy.Values
 	MemberIDs    *[]string
 	WorkspaceIDs *[]string
+	SSOMappings  *[]GroupMapping
 }
 
 func (s *Store) CreateGroup(ctx context.Context, p GroupPatch) (*Group, error) {
@@ -150,13 +158,20 @@ func (s *Store) UpdateGroup(ctx context.Context, id string, p GroupPatch) (*Grou
 
 func applyGroupLinks(ctx context.Context, tx pgx.Tx, id string, p GroupPatch) error {
 	if p.MemberIDs != nil {
-		if _, err := tx.Exec(ctx, `delete from group_members where group_id=$1`, id); err != nil {
+		// Members added by an identity provider stay; they follow the IdP.
+		if _, err := tx.Exec(ctx, `delete from group_members where group_id=$1 and source='manual'
+			and not (user_id::text = any($2))`, id, *p.MemberIDs); err != nil {
 			return err
 		}
 		for _, u := range *p.MemberIDs {
 			if _, err := tx.Exec(ctx, `insert into group_members (group_id, user_id) values ($1,$2) on conflict do nothing`, id, u); err != nil {
 				return err
 			}
+		}
+	}
+	if p.SSOMappings != nil {
+		if err := setGroupMappings(ctx, tx, id, *p.SSOMappings); err != nil {
+			return err
 		}
 	}
 	if p.WorkspaceIDs != nil {

@@ -15,6 +15,14 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-export function useIsAdmin(): boolean {
-  return useAuth().me.user.role === 'admin';
+/** True when `permissions` grants `permission` (`*` grants everything). */
+export function hasPermission(permissions: readonly string[] | undefined, permission: string): boolean {
+  if (!permissions) return false;
+  return permissions.includes('*') || permissions.includes(permission);
+}
+
+/** Permission check for the signed-in user: `const can = useCan(); can('users.manage')`. */
+export function useCan(): (permission: string) => boolean {
+  const permissions = useAuth().me.permissions;
+  return (permission) => hasPermission(permissions, permission);
 }

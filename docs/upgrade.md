@@ -36,6 +36,31 @@ path; the compose file pins a major version for that reason.
 
 ## Version notes
 
+### 0.2.0
+
+Migration `00003_teams` runs on start and needs no action.
+
+- **Sessions started under 0.1 keep running but cannot be shared** (they
+  have no Selkies tokens). They also do not get the watermark or idle
+  disconnect. Relaunch them to get these.
+- **A second browser joins instead of taking over.** Opening your session on
+  another device used to take the stream from the first one. Now both stay
+  connected (Selkies sharing mode, which secure mode needs).
+- **`persistent_profile` on workspaces became `profile_mode`** (`off`,
+  `enforced`, `opt_in`). Existing workspaces with profiles on become
+  `enforced`. API clients that sent `persistent_profile` must send
+  `profile_mode`.
+- **Ended sessions stay readable by their owner** (`state: terminated`, with
+  `end_reason`) instead of answering 404. They still leave `GET /sessions`.
+- **New listener for desktop audit events** on port 8082 inside the manager
+  (`webhook_listen`). Session containers reach it over their private
+  networks. Do not publish it. Set `WEBTOPUI_WEBHOOK_LISTEN=` (empty) to turn
+  desktop events off.
+- **Sharing is off by default.** Enable it per group or workspace
+  (`sharing`, `sharing_links`, `sharing_guest_links`).
+- **Logout** (`POST /auth/logout`) now answers `200` with `{redirect_url}`
+  (the IdP's sign-out page for SSO users) instead of `204`.
+
 ### 0.1.0
 
 First release. Nothing to migrate.

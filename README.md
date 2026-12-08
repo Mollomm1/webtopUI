@@ -8,45 +8,64 @@ other LinuxServer Selkies-based images: a dashboard of desktops and apps,
 per-session isolated containers, group policies (clipboard, file transfer,
 printing, …), SSO, sharing, recording, and multi-host scaling.
 
-**Status: v0.1 (single-host MVP).** Phase 1 of the [roadmap](ROADMAP.md) is
-implemented. SSO, sharing and recording come in later phases.
+**Status: v0.2 (teams).** Phases 1 and 2 of the [roadmap](ROADMAP.md) are
+implemented. Recording, DLP hardening and multi-host scaling come in later
+phases.
 
-## What v0.1 does
+## What it does
 
 - **Run it.** Run `docker compose up` on one Docker host. It brings up the
   manager (dashboard, API, gateway) and PostgreSQL.
-- **Users and groups.**
-  - Local accounts with argon2id passwords, a password policy and lockout.
-  - Admin and user roles, with first-run admin setup.
-  - Groups that decide who may launch which workspace.
+- **Sign-in and access.**
+  - Local accounts (argon2id, password policy, lockout).
+  - OIDC, SAML 2.0 and LDAP/Active Directory, with group mapping, attributes
+    and single logout.
+  - TOTP, security keys/passkeys (WebAuthn) and recovery codes; `require_2fa`
+    per group.
+  - Roles: permission sets bound to groups for delegated administration
+    (help desk, workspace curators, …).
+  - API keys for integrations.
 - **Workspaces.**
   - Install webtop desktops and LinuxServer app images from a built-in
-    registry, with pull progress, or add any custom image.
-  - Images are pinned by digest, with an *update available* indicator.
+    registry, with pull progress, or add any custom image. Images are pinned
+    by digest, with an *update available* indicator.
+  - Link workspaces, launch forms, exec hooks, admin run-config overrides,
+    network choice, banners, hidden workspaces.
+  - Volume and file mappings with `{username}` / `{attr:…}` templates.
+  - Optional GPU acceleration (Intel/AMD render node or NVIDIA), with or
+    without forced Wayland.
 - **Sessions.**
-  - Launch, open embedded or in a new tab, resume from any device, delete.
-  - Per-user session limits, time limits and keepalive expiry.
-  - The browser's language and time zone are passed to the session.
-  - Optional persistent profiles.
-  - Optional GPU acceleration per workspace (Intel/AMD render node or NVIDIA),
-    with or without forced Wayland.
+  - Launch, open embedded or in a new tab, resume from any device.
+  - Stop/start, pause/resume, delete.
+  - Per-user limits, time limits, keepalive expiry (delete, stop or pause),
+    and disconnect after no keyboard or mouse input.
+  - **Sharing**: view-only or full control, with a user or by link (with or
+    without sign-in), expiring and revocable at once. Admins can shadow or
+    take over, and that is audited.
+  - Session history with an event timeline; persistent profiles (enforced or
+    opt-in, resettable).
 - **Isolation.**
   - Each session gets its own container, its own private network and, by
     default, its own browser origin (`<session>.webtop.example.lan`).
   - No container port is ever published. The gateway injects per-session
-    credentials, so users never see them.
-- **Policies.**
-  - Clipboard (each direction), uploads, downloads, printing, audio,
-    microphone, webcam, gamepad, sudo, desktop hardening and kiosk.
-  - Policies are set per system, group or workspace and locked in the
-    desktop client.
+    credentials and Selkies tokens, so users never see them.
+- **Policies.** Set per system, group or workspace and locked in the desktop
+  client:
+  - clipboard (each direction), uploads, downloads, printing;
+  - audio, microphone, webcam, gamepad;
+  - sudo, desktop hardening, kiosk;
+  - sharing, streaming caps, watermark (user, IP, time) and internet access.
+- **Platform.** REST API (OpenAPI 3.1, built-in reference), audit log
+  (including clipboard and file-transfer events reported by desktops), admin
+  dashboard, branding, installable PWA.
 - **TLS.** Self-signed CA, ACME (Let's Encrypt, DNS-01 for wildcards),
   your own certificates, or behind a reverse proxy.
 
 ## Documentation
 
 - [Install](docs/install.md) · [Configuration](docs/configuration.md) · [Upgrade](docs/upgrade.md)
-- [Testing](docs/testing.md) and Phase 1 exit-criteria results
+- [Single sign-on](docs/sso.md) · [REST API](docs/api.md)
+- [Testing](docs/testing.md) and exit-criteria results for Phases 1 and 2
 - [Plan & Kasm feature-parity matrix](docs/PLAN.md) · [Roadmap](ROADMAP.md)
 - [Architecture decisions](docs/adr/README.md) · [Spike results](docs/spikes/README.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

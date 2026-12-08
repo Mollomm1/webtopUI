@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { expect, request, type APIRequestContext, type Frame, type Page } from '@playwright/test';
 
 export const ADMIN_USER = process.env.WEBTOPUI_E2E_USER ?? 'admin';
@@ -57,4 +58,51 @@ export async function expectStreaming(target: Page, selector: string): Promise<v
       { timeout: 90_000, intervals: [2_000] },
     )
     .toBeGreaterThan(60_000);
+}
+
+/** RFC 6238 code (SHA-1, 6 digits, 30 s) for a base32 secret at `at` ms. */
+export function totp(secret: string, at = Date.now()): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const off = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(off) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+/** Creates a user (removed by the returned cleanup), optionally in groups. */
+export async function tempUser(
+  admin: APIRequestContext,
+  prefix: string,
+  groupIds: string[] = [],
+): Promise<{ id: string; username: string; password: string }> {
+  const username = `${prefix}-${Date.now().toString(36)}`;
+  const password = 'E2e-Passw0rd-long!';
+  const res = await admin.post('/api/v1/admin/users', {
+    data: { username, password, role: 'user', must_change_password: false, group_ids: groupIds },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return { id: (await res.json()).id, username, password };
+}
+
+/** Records the Selkies stream WebSockets a page (or its frames) opens. */
+export function trackStreams(page: Page): { open: () => number; closed: () => number } {
+  const sockets: { closed: boolean }[] = [];
+  page.on('websocket', (ws) => {
+    if (!ws.url().includes('/websockets')) return;
+    const s = { closed: false };
+    sockets.push(s);
+    ws.on('close', () => (s.closed = true));
+  });
+  return { open: () => sockets.filter((s) => !s.closed).length, closed: () => sockets.filter((s) => s.closed).length };
+}
+
+/** Waits until a session reaches `state` (through any API context that can read it). */
+export async function waitState(api: APIRequestContext, id: string, state: string, timeout = 3 * 60_000): Promise<void> {
+  await expect
+    .poll(async () => (await (await api.get(`/api/v1/sessions/${id}`)).json()).state, { timeout })
+    .toBe(state);
 }

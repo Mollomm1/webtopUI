@@ -2,7 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, setCsrfToken, settleApiCall, unwrap, unwrapResult, unwrapVoid } from './client';
 import { qk } from './keys';
 import { signInLocally, signOutLocally } from './queryClient';
-import type { Info, Me } from './types';
+import type { Branding, Info, LoginRequest, Me, MfaVerifyRequest } from './types';
+
+export const DEFAULT_BRANDING: Branding = {
+  product_name: 'webtopUI',
+  page_title: 'webtopUI',
+  logo_url: '',
+  primary_color: '',
+  login_notice: '',
+};
 
 export function useInfo() {
   return useQuery({
@@ -10,6 +18,18 @@ export function useInfo() {
     queryFn: () => unwrap(api.GET('/info')),
     staleTime: Infinity,
   });
+}
+
+/** Branding from /info, with defaults for empty values (and while loading). */
+export function useBranding(): Branding {
+  const b = useInfo().data?.branding;
+  return {
+    product_name: b?.product_name || DEFAULT_BRANDING.product_name,
+    page_title: b?.page_title || b?.product_name || DEFAULT_BRANDING.page_title,
+    logo_url: b?.logo_url ?? '',
+    primary_color: b?.primary_color ?? '',
+    login_notice: b?.login_notice ?? '',
+  };
 }
 
 async function fetchMe(): Promise<Me | null> {
@@ -33,9 +53,18 @@ export function useMe(enabled = true) {
   });
 }
 
+/** Login. A second factor shows up as ApiError 401 `mfa_required` carrying `mfa`. */
 export function useLogin() {
   return useMutation({
-    mutationFn: (body: { username: string; password: string }) => unwrap(api.POST('/auth/login', { body })),
+    mutationFn: (body: LoginRequest) => unwrap(api.POST('/auth/login', { body })),
+    onSuccess: signInLocally,
+    meta: { silent: true },
+  });
+}
+
+export function useVerifyMfa() {
+  return useMutation({
+    mutationFn: (body: MfaVerifyRequest) => unwrap(api.POST('/auth/mfa', { body })),
     onSuccess: signInLocally,
     meta: { silent: true },
   });
@@ -54,9 +83,10 @@ export function useSetup() {
   });
 }
 
+/** Ends the login. Resolves to the identity provider's logout URL, if any. */
 export function useLogout() {
   return useMutation({
-    mutationFn: () => unwrapVoid(api.POST('/auth/logout')),
+    mutationFn: async () => (await unwrap(api.POST('/auth/logout'))).redirect_url ?? null,
     // Sign out locally even if the server call failed.
     onSettled: signOutLocally,
     meta: { silent: true },
@@ -71,4 +101,10 @@ export function useChangePassword() {
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.me }),
     meta: { silent: true },
   });
+}
+
+/** Re-read /auth/me (permissions, MFA enrolment). */
+export function useRefreshMe() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: qk.me });
 }

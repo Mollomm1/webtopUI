@@ -126,7 +126,8 @@ func run(configPath string) error {
 
 	mgr := sessions.NewManager(cfg, st, rt, keys, log)
 	gw := gateway.New(cfg, mgr, st, keys, log)
-	a := api.New(api.Deps{Config: cfg, Store: st, Manager: mgr, Gateway: gw, Registry: reg, Log: log, Version: version})
+	mgr.SetStreams(gw)
+	a := api.New(api.Deps{Config: cfg, Store: st, Manager: mgr, Gateway: gw, Registry: reg, Keys: keys, Log: log, Version: version})
 	if err := bootstrap(ctx, cfg, st, a, log); err != nil {
 		return err
 	}
@@ -165,6 +166,18 @@ func run(configPath string) error {
 			errc <- httpSrv.Serve(ln)
 		}
 	}()
+	// Desktop audit events (clipboard, file transfer) arrive from session
+	// containers on a separate plain-HTTP listener; each session signs its
+	// own requests with a token only it holds.
+	var webhookSrv *http.Server
+	if cfg.WebhookListen != "" {
+		webhookSrv = &http.Server{Addr: cfg.WebhookListen, Handler: mgr.WebhookHandler(), ReadHeaderTimeout: 10 * time.Second,
+			MaxHeaderBytes: 16 << 10}
+		go func() {
+			log.Info("listening (session audit webhook)", "addr", cfg.WebhookListen)
+			errc <- webhookSrv.ListenAndServe()
+		}()
+	}
 	var redirectSrv *http.Server
 	if tlsSetup != nil && cfg.TLS.HTTPListen != "" {
 		redirectSrv = &http.Server{Addr: cfg.TLS.HTTPListen, Handler: tlsSetup.HTTPHandler, ReadHeaderTimeout: 10 * time.Second}
@@ -187,6 +200,9 @@ func run(configPath string) error {
 	_ = httpSrv.Shutdown(sctx)
 	if redirectSrv != nil {
 		_ = redirectSrv.Shutdown(sctx)
+	}
+	if webhookSrv != nil {
+		_ = webhookSrv.Shutdown(sctx)
 	}
 	mgr.Shutdown(sctx)
 	return nil

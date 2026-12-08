@@ -18,3 +18,8 @@ rewriting an accepted one; mark the old one *Superseded by NNNN*.
 | [0010](0010-tls-modes.md) | TLS modes, including a built-in self-signed CA | Accepted |
 | [0011](0011-embedded-spa-and-openapi-contract.md) | SPA embedded in the binary; OpenAPI as the API contract | Accepted |
 | [0012](0012-gpu-acceleration.md) | GPU acceleration and Wayland as opt-in workspace settings; render nodes only | Accepted |
+| [0013](0013-rbac-roles-bound-to-groups.md) | RBAC: roles are permission sets bound to groups; no escalation | Accepted |
+| [0014](0014-sharing-through-selkies-secure-mode.md) | Session sharing through Selkies secure mode, gated by the gateway | Accepted |
+| [0015](0015-external-identity-providers.md) | External identity providers: OIDC, SAML 2.0, LDAP | Accepted |
+| [0016](0016-input-idle-detection-in-the-gateway.md) | Input-idle detection in the gateway | Accepted |
+| [0017](0017-api-keys-and-second-factors.md) | API keys and second factors | Accepted |

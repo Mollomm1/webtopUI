@@ -2,15 +2,19 @@
 
 // Package integration runs real Selkies images to check that the policy
 // translator's output is enforced (spike S3, PLAN §8 / risk R1), and that
-// the workspace graphics settings reach Selkies (ADR 0012).
+// the workspace graphics settings reach Selkies (ADR 0012), and that Selkies
+// secure mode behaves as sharing relies on (spike S2, ADR 0014).
 //
 //	WEBTOPUI_TEST_IMAGE=lscr.io/linuxserver/webtop:ubuntu-xfce \
 //	  go test -tags integration ./test/integration/ -run Policy -v
 //	WEBTOPUI_TEST_RENDER_NODE=/dev/dri/renderD128 \
 //	  go test -tags integration ./test/integration/ -run Graphics -v
+//	go test -tags integration ./test/integration/ -run SecureMode -v
 package integration
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -28,6 +32,7 @@ import (
 	"webtopui/internal/docker"
 	"webtopui/internal/policy"
 	"webtopui/internal/runtime"
+	"webtopui/internal/sessions"
 )
 
 type want struct {
@@ -57,8 +62,9 @@ var cases = []struct {
 		"webcam_enabled":          {false, yes},
 		"ui_sidebar_show_webcam":  {false, nil},
 		"gamepad_enabled":         {true, yes},
-		"enable_sharing":          {false, yes},
+		"enable_sharing":          {true, yes},
 		"enable_shared":           {false, yes},
+		"enable_collab":           {false, yes},
 		"ui_sidebar_show_apps":    {false, nil},
 		"ui_sidebar_show_sharing": {false, nil},
 		"command_enabled":         {false, yes},
@@ -100,11 +106,28 @@ var cases = []struct {
 		"ui_sidebar_show_apps": {true, nil},
 		"command_enabled":      {true, yes},
 	}},
+	// Streaming caps and the watermark (Phase 2). The expected values are
+	// filled from the server's settings below.
+	{"streaming_watermark", policy.Values{policy.StreamingEncoder: "h264enc", policy.MaxFramerate: 30,
+		policy.MaxVideoBitrate: 4000, policy.MultiMonitor: false, policy.Watermark: true,
+		policy.WatermarkLocation: "bottom_right"}, streamingWant},
 	// Kiosk wins over the app installer: no command messages, no Apps panel.
 	{"kiosk", policy.Values{policy.Kiosk: true, policy.AppInstall: true}, map[string]want{
 		"command_enabled":      {false, yes},
 		"ui_sidebar_show_apps": {false, nil},
 	}},
+}
+
+// streamingWant is checked for the streaming_watermark case: one encoder,
+// "initial,min-max" ranges for frame rate and bitrate, no second screen, and
+// the watermark position (the PNG itself is written by startSelkies).
+var streamingWant = map[string]want{
+	"encoder":            {"h264enc", nil},
+	"framerate":          {[]any{float64(8), float64(30)}, nil},
+	"video_bitrate":      {[]any{float64(100), float64(4000)}, nil},
+	"second_screen":      {false, nil},
+	"watermark_location": {float64(4), nil},
+	"enable_sharing":     {true, yes},
 }
 
 // setup connects to Docker and makes sure the test image is present.
@@ -200,56 +223,14 @@ func envOr(k, d string) string {
 	return d
 }
 
+const user, pass = "itest", "integration-test-password"
+
 // runAndReadSettings starts the image with env and g's devices and env, waits
 // for Selkies, connects to its WebSocket and returns the "settings" object the
 // server sends clients.
 func runAndReadSettings(ctx context.Context, t *testing.T, dc *docker.Client, image, name string, env map[string]string, g runtime.Graphics) map[string]json.RawMessage {
 	t.Helper()
-	const user, pass = "itest", "integration-test-password"
-	for k, v := range g.Env() {
-		env[k] = v
-	}
-	env["CUSTOM_USER"], env["PASSWORD"], env["START_DOCKER"] = user, pass, "false"
-	hc := docker.HostConfig{ShmSize: 1 << 30, Memory: 2 << 30}
-	g.Apply(&hc, false)
-	var list []string
-	for k, v := range env {
-		list = append(list, k+"="+v)
-	}
-	cname := "webtopui-itest-" + strings.ReplaceAll(name, "_", "-")
-	_ = dc.ContainerRemove(ctx, cname)
-	id, err := dc.ContainerCreate(ctx, cname, docker.ContainerConfig{Image: image, Env: list,
-		Labels: map[string]string{"webtopui.itest": "true"}},
-		hc, "bridge")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	t.Cleanup(func() { _ = dc.ContainerRemove(context.Background(), id) })
-	if err := dc.ContainerStart(ctx, id); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	c, err := dc.ContainerInspect(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ip := c.NetworkSettings.Networks["bridge"].IPAddress
-	base := fmt.Sprintf("%s:3000", ip)
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+base+"/", nil)
-		req.SetBasicAuth(user, pass)
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("selkies did not become ready")
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
+	base := startSelkies(ctx, t, dc, image, name, env, g)
 	h := http.Header{}
 	h.Set("Authorization", "Basic "+basic(user, pass))
 	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -278,6 +259,77 @@ func runAndReadSettings(ctx context.Context, t *testing.T, dc *docker.Client, im
 			return m.Settings
 		}
 	}
+}
+
+// startSelkies creates and starts the image with env (plus g's devices and
+// env), writes the watermark the env asks for, waits until Selkies serves its
+// client and returns its ip:port.
+func startSelkies(ctx context.Context, t *testing.T, dc *docker.Client, image, name string, env map[string]string, g runtime.Graphics) string {
+	t.Helper()
+	for k, v := range g.Env() {
+		env[k] = v
+	}
+	env["CUSTOM_USER"], env["PASSWORD"], env["START_DOCKER"] = user, pass, "false"
+	hc := docker.HostConfig{ShmSize: 1 << 30, Memory: 2 << 30}
+	g.Apply(&hc, false)
+	var list []string
+	for k, v := range env {
+		list = append(list, k+"="+v)
+	}
+	cname := "webtopui-itest-" + strings.ReplaceAll(name, "_", "-")
+	_ = dc.ContainerRemove(ctx, cname)
+	id, err := dc.ContainerCreate(ctx, cname, docker.ContainerConfig{Image: image, Env: list,
+		Labels: map[string]string{"webtopui.itest": "true"}},
+		hc, "bridge")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _ = dc.ContainerRemove(context.Background(), id) })
+	if path := env["SELKIES_WATERMARK_PATH"]; path != "" {
+		png, err := sessions.WatermarkPNG("itest", "192.0.2.1", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := dc.CopyToContainer(ctx, id, "/", tarOf(path, png)); err != nil {
+			t.Fatalf("write watermark: %v", err)
+		}
+	}
+	if err := dc.ContainerStart(ctx, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	c, err := dc.ContainerInspect(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := c.NetworkSettings.Networks["bridge"].IPAddress
+	base := fmt.Sprintf("%s:3000", ip)
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+base+"/", nil)
+		req.SetBasicAuth(user, pass)
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("selkies did not become ready")
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return base
+}
+
+// tarOf is a tar archive holding one file at path (relative to /).
+func tarOf(path string, content []byte) []byte {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Name: strings.TrimPrefix(path, "/"), Mode: 0o644, Size: int64(len(content))})
+	_, _ = tw.Write(content)
+	_ = tw.Close()
+	return buf.Bytes()
 }
 
 func basic(u, p string) string {

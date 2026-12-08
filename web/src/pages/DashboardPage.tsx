@@ -1,10 +1,12 @@
 import { LayoutGrid, Search } from 'lucide-react';
 import { useState } from 'react';
-import { useCatalog, useMySessions } from '@/api/sessions';
+import { useCatalog, useMySessions, useSharedSessions } from '@/api/sessions';
+import type { CatalogItem } from '@/api/types';
 import { CatalogCard } from '@/components/CatalogCard';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { useLauncher } from '@/components/LaunchDialog';
-import { SessionCard } from '@/components/SessionCard';
+import { LaunchOptionsDialog, needsLaunchOptions } from '@/components/LaunchOptionsDialog';
+import { SessionCard, SharedSessionCard } from '@/components/SessionCard';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { useAuth } from '@/lib/auth';
@@ -34,7 +36,7 @@ function MySessions() {
         <Spinner label="Loading sessions…" />
       ) : list.length === 0 ? (
         <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          No running sessions. Launch a workspace below.
+          No sessions. Launch a workspace below.
         </p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="session-list">
@@ -47,10 +49,30 @@ function MySessions() {
   );
 }
 
+function SharedWithMe() {
+  const shared = useSharedSessions();
+  const list = (shared.data ?? []).filter((s) => s.state !== 'terminated');
+  if (!shared.error && list.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="shared-sessions">
+      <div id="shared-sessions">
+        <SectionTitle count={list.length}>Shared with me</SectionTitle>
+      </div>
+      <ErrorAlert error={shared.error} onRetry={() => void shared.refetch()} />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="shared-session-list">
+        {list.map((s) => (
+          <SharedSessionCard key={s.id} session={s} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Catalog() {
   const catalog = useCatalog();
   const sessions = useMySessions();
   const { launch, dialog, launchingId } = useLauncher();
+  const [configuring, setConfiguring] = useState<CatalogItem | null>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
 
@@ -133,12 +155,20 @@ function Catalog() {
               item={item}
               runningCount={running.get(item.id) ?? 0}
               launching={launchingId === item.id}
-              onLaunch={() => launch(item)}
+              onLaunch={() => (needsLaunchOptions(item) ? setConfiguring(item) : launch(item))}
               onCategoryClick={setCategory}
             />
           ))}
         </div>
       )}
+      <LaunchOptionsDialog
+        item={configuring}
+        onClose={() => setConfiguring(null)}
+        onLaunch={(item, extras) => {
+          setConfiguring(null);
+          launch(item, extras);
+        }}
+      />
       {dialog}
     </section>
   );
@@ -153,6 +183,7 @@ export function DashboardPage() {
         <p className="text-sm text-muted-foreground">Launch a desktop or app, or resume one of your sessions.</p>
       </div>
       <MySessions />
+      <SharedWithMe />
       <Catalog />
     </div>
   );

@@ -1,8 +1,9 @@
-import { useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { useCreateGroup, useGroup, useSystemSettings, useUpdateGroup, useUsers, useWorkspaces } from '@/api/admin';
 import { fieldError } from '@/api/errors';
-import type { Group, GroupInput, PolicyValues } from '@/api/types';
+import { useRoles } from '@/api/adminAccess';
+import type { Group, GroupInput, PolicyValues, Role, SsoMapping } from '@/api/types';
 import { BackLink } from '@/components/BackLink';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { FormField, SwitchField } from '@/components/FormField';
@@ -17,7 +18,9 @@ import { Input } from '@/components/ui/input';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { useCan } from '@/lib/auth';
 import { toast } from '@/lib/toast';
+import { SsoMappingsCard } from './group/SsoMappingsEditor';
 
 export function GroupEditPage() {
   const { groupId } = useParams({ strict: false }) as { groupId?: string };
@@ -36,8 +39,11 @@ export function GroupEditPage() {
 
 function GroupForm({ group }: { group?: Group }) {
   const navigate = useNavigate();
-  const users = useUsers();
-  const workspaces = useWorkspaces();
+  const can = useCan();
+  const canManage = can('groups.manage');
+  const users = useUsers(can('users.view'));
+  const roles = useRoles();
+  const workspaces = useWorkspaces({ enabled: can('workspaces.view') });
   const system = useSystemSettings();
   const create = useCreateGroup();
   const update = useUpdateGroup();
@@ -50,6 +56,7 @@ function GroupForm({ group }: { group?: Group }) {
   const [memberIds, setMemberIds] = useState<string[]>(group?.member_ids ?? []);
   const [workspaceIds, setWorkspaceIds] = useState<string[]>(group?.workspace_ids ?? []);
   const [settings, setSettings] = useState<PolicyValues>(group?.settings ?? {});
+  const [ssoMappings, setSsoMappings] = useState<SsoMapping[]>(group?.sso_mappings ?? []);
 
   const isSystem = !!group?.is_system;
 
@@ -62,6 +69,7 @@ function GroupForm({ group }: { group?: Group }) {
       member_ids: memberIds,
       workspace_ids: workspaceIds,
       settings,
+      sso_mappings: ssoMappings.map((m) => ({ provider_id: m.provider_id, value: m.value.trim() })),
     };
     if (!isSystem) body.name = name.trim();
     if (group) {
@@ -91,10 +99,15 @@ function GroupForm({ group }: { group?: Group }) {
           </span>
         }
         description={
-          isSystem ? 'The built-in group every user belongs to. It cannot be renamed or deleted.' : undefined
+          [
+            isSystem && 'The built-in group every user belongs to. It cannot be renamed or deleted.',
+            !canManage && 'Read-only: you do not have the groups.manage permission.',
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined
         }
       />
-      <div className="flex flex-col gap-6">
+      <fieldset disabled={!canManage} className="flex min-w-0 flex-col gap-6">
         <Card>
           <CardHeader>
             <CardTitle>Details</CardTitle>
@@ -193,6 +206,11 @@ function GroupForm({ group }: { group?: Group }) {
           </Card>
         </div>
 
+        <div className="grid gap-6 lg:grid-cols-2">
+          <SsoMappingsCard value={ssoMappings} onChange={setSsoMappings} />
+          <BoundRolesCard roleIds={group?.role_ids ?? []} roles={roles.data} />
+        </div>
+
         <section className="flex flex-col gap-3">
           <div>
             <h2 className="text-lg font-semibold">Policies</h2>
@@ -206,19 +224,55 @@ function GroupForm({ group }: { group?: Group }) {
             onChange={setSettings}
             inherited={system.data?.values}
             inheritedFrom="system"
+            disabled={!canManage}
           />
         </section>
 
         <ErrorAlert error={err} />
-      </div>
-      <FormFooter>
-        <Button variant="outline" onClick={() => void navigate({ to: '/admin/groups' })}>
-          Cancel
-        </Button>
-        <Button type="submit" loading={mutation.isPending} data-testid="save">
-          {group ? 'Save' : 'Create group'}
-        </Button>
-      </FormFooter>
+      </fieldset>
+      {canManage && (
+        <FormFooter>
+          <Button variant="outline" onClick={() => void navigate({ to: '/admin/groups' })}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={mutation.isPending} data-testid="save">
+            {group ? 'Save' : 'Create group'}
+          </Button>
+        </FormFooter>
+      )}
     </form>
+  );
+}
+
+function BoundRolesCard({ roleIds, roles }: { roleIds: string[]; roles?: Role[] }) {
+  const bound = (roles ?? []).filter((r) => roleIds.includes(r.id));
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Roles</CardTitle>
+        <CardDescription>Members get the permissions of these roles. Bind groups on the role page.</CardDescription>
+      </CardHeader>
+      <CardContent data-testid="group-roles">
+        {bound.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No roles: members only use their workspaces.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {bound.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                <div className="min-w-0">
+                  <Link to="/admin/roles/$roleId" params={{ roleId: r.id }} className="font-medium hover:underline">
+                    {r.name}
+                  </Link>
+                  {r.description && <div className="truncate text-xs text-muted-foreground">{r.description}</div>}
+                </div>
+                <Badge variant="secondary">
+                  {r.permissions.includes('*') ? 'All permissions' : `${r.permissions.length} permissions`}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }

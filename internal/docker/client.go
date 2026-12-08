@@ -291,10 +291,16 @@ type ContainerConfig struct {
 }
 
 type Mount struct {
-	Type     string `json:"Type"` // volume | bind | tmpfs
-	Source   string `json:"Source,omitempty"`
-	Target   string `json:"Target"`
-	ReadOnly bool   `json:"ReadOnly,omitempty"`
+	Type        string       `json:"Type"` // volume | bind | tmpfs
+	Source      string       `json:"Source,omitempty"`
+	Target      string       `json:"Target"`
+	ReadOnly    bool         `json:"ReadOnly,omitempty"`
+	BindOptions *BindOptions `json:"BindOptions,omitempty"`
+}
+
+// BindOptions of a bind mount. CreateMountpoint creates a missing host directory (API 1.42+).
+type BindOptions struct {
+	CreateMountpoint bool `json:"CreateMountpoint,omitempty"`
 }
 
 type HostConfig struct {
@@ -320,6 +326,11 @@ type HostConfig struct {
 	DeviceRequests []DeviceRequest `json:"DeviceRequests,omitempty"`
 	// Runtime is the OCI runtime ("" = the daemon's default).
 	Runtime string `json:"Runtime,omitempty"`
+
+	DNS        []string          `json:"Dns,omitempty"`
+	DNSSearch  []string          `json:"DnsSearch,omitempty"`
+	ExtraHosts []string          `json:"ExtraHosts,omitempty"`
+	Tmpfs      map[string]string `json:"Tmpfs,omitempty"`
 }
 
 // DeviceMapping is one --device entry.
@@ -543,10 +554,13 @@ func (c *Client) NetworkDisconnect(ctx context.Context, network, container strin
 }
 
 type NetworkSummary struct {
-	ID     string            `json:"Id"`
-	Name   string            `json:"Name"`
-	Labels map[string]string `json:"Labels"`
-	IPAM   struct {
+	ID       string            `json:"Id"`
+	Name     string            `json:"Name"`
+	Driver   string            `json:"Driver"`
+	Scope    string            `json:"Scope"`
+	Internal bool              `json:"Internal"`
+	Labels   map[string]string `json:"Labels"`
+	IPAM     struct {
 		Config []IPAMConfig `json:"Config"`
 	} `json:"IPAM"`
 	Containers map[string]struct {
@@ -583,4 +597,131 @@ func (c *Client) VolumeRemove(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+// VolumeSummary is one entry of VolumeList.
+type VolumeSummary struct {
+	Name      string            `json:"Name"`
+	Labels    map[string]string `json:"Labels"`
+	CreatedAt string            `json:"CreatedAt"`
+}
+
+// VolumeList lists volumes carrying labels.
+func (c *Client) VolumeList(ctx context.Context, labels map[string]string) ([]VolumeSummary, error) {
+	var out struct {
+		Volumes []VolumeSummary `json:"Volumes"`
+	}
+	return out.Volumes, c.do(ctx, http.MethodGet, "/volumes", labelFilter(labels), nil, &out)
+}
+
+// ---- lifecycle ----
+
+func (c *Client) ContainerPause(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/containers/"+id+"/pause", nil, nil, nil)
+}
+
+func (c *Client) ContainerUnpause(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/containers/"+id+"/unpause", nil, nil, nil)
+}
+
+// ---- files ----
+
+// CopyToContainer extracts a tar archive at dir inside a (created or running) container.
+func (c *Client) CopyToContainer(ctx context.Context, id, dir string, tarball []byte) error {
+	u := c.base + c.path("/containers/"+id+"/archive") + "?" + url.Values{"path": {dir}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(tarball))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var m struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(b, &m) != nil || m.Message == "" {
+			m.Message = strings.TrimSpace(string(b))
+		}
+		return &APIError{Status: resp.StatusCode, Message: m.Message}
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}
+
+// ---- exec ----
+
+// ExecResult is the outcome of Exec.
+type ExecResult struct {
+	ExitCode int
+	Output   []byte // stdout and stderr interleaved, truncated to the limit
+}
+
+// Exec runs cmd in a running container as user ("" = the image user) and
+// waits for it. Output beyond limit bytes is dropped.
+func (c *Client) Exec(ctx context.Context, id string, cmd []string, user string, env []string, limit int) (*ExecResult, error) {
+	var created struct {
+		ID string `json:"Id"`
+	}
+	body := map[string]any{"AttachStdout": true, "AttachStderr": true, "Tty": false, "Cmd": cmd, "User": user, "Env": env}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+id+"/exec", nil, body, &created); err != nil {
+		return nil, err
+	}
+	resp, err := c.request(ctx, http.MethodPost, "/exec/"+created.ID+"/start", nil, map[string]any{"Detach": false, "Tty": false})
+	if err != nil {
+		return nil, err
+	}
+	out, err := demux(resp.Body, limit)
+	resp.Body.Close()
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	var info struct {
+		Running  bool `json:"Running"`
+		ExitCode int  `json:"ExitCode"`
+	}
+	for i := 0; i < 50; i++ { // the exit code lands shortly after the stream closes
+		if err := c.do(ctx, http.MethodGet, "/exec/"+created.ID+"/json", nil, nil, &info); err != nil {
+			return nil, err
+		}
+		if !info.Running {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return &ExecResult{ExitCode: info.ExitCode, Output: out}, nil
+}
+
+// demux reads Docker's multiplexed stdout/stderr stream (8-byte frame headers).
+func demux(r io.Reader, limit int) ([]byte, error) {
+	var out bytes.Buffer
+	hdr := make([]byte, 8)
+	for {
+		if _, err := io.ReadFull(r, hdr); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return out.Bytes(), nil
+			}
+			return out.Bytes(), err
+		}
+		n := int64(hdr[4])<<24 | int64(hdr[5])<<16 | int64(hdr[6])<<8 | int64(hdr[7])
+		room := int64(limit - out.Len())
+		if room < 0 {
+			room = 0
+		}
+		take := min(n, room)
+		if _, err := io.CopyN(&out, r, take); err != nil {
+			return out.Bytes(), nil
+		}
+		if _, err := io.CopyN(io.Discard, r, n-take); err != nil {
+			return out.Bytes(), nil
+		}
+	}
 }

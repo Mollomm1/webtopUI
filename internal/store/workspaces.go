@@ -17,25 +17,26 @@ type PullProgress struct {
 }
 
 type Workspace struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	Description       string        `json:"description"`
-	Image             string        `json:"image"`
-	ImageDigest       *string       `json:"image_digest"`
-	ImageStatus       string        `json:"image_status"`
-	ImageError        *string       `json:"image_error"`
-	PullProgress      *PullProgress `json:"pull_progress"`
-	RemoteDigest      *string       `json:"remote_digest"`
-	UpdateCheckedAt   *time.Time    `json:"update_checked_at"`
-	RegistryID        *string       `json:"registry_id"`
-	Family            string        `json:"family"`
-	Categories        []string      `json:"categories"`
-	ThumbnailURL      string        `json:"thumbnail_url"`
-	CPUCores          float64       `json:"cpu_cores"`
-	MemoryMB          int           `json:"memory_mb"`
-	ShmMB             int           `json:"shm_mb"`
-	PidsLimit         int           `json:"pids_limit"`
-	PersistentProfile bool          `json:"persistent_profile"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Description     string        `json:"description"`
+	Image           string        `json:"image"`
+	ImageDigest     *string       `json:"image_digest"`
+	ImageStatus     string        `json:"image_status"`
+	ImageError      *string       `json:"image_error"`
+	PullProgress    *PullProgress `json:"pull_progress"`
+	RemoteDigest    *string       `json:"remote_digest"`
+	UpdateCheckedAt *time.Time    `json:"update_checked_at"`
+	RegistryID      *string       `json:"registry_id"`
+	Family          string        `json:"family"`
+	Categories      []string      `json:"categories"`
+	ThumbnailURL    string        `json:"thumbnail_url"`
+	CPUCores        float64       `json:"cpu_cores"`
+	MemoryMB        int           `json:"memory_mb"`
+	ShmMB           int           `json:"shm_mb"`
+	PidsLimit       int           `json:"pids_limit"`
+	// ProfileMode is off, enforced (always a persistent /config) or opt_in (the user chooses at launch).
+	ProfileMode string `json:"profile_mode"`
 	// GPU is none, dri or nvidia; GPUDevice selects the GPU ("" = default).
 	GPU          string        `json:"gpu"`
 	GPUDevice    string        `json:"gpu_device"`
@@ -45,6 +46,68 @@ type Workspace struct {
 	GroupIDs     []string      `json:"group_ids"`
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
+
+	Kind          string        `json:"kind"` // container | link
+	LinkURL       string        `json:"link_url"`
+	Hidden        bool          `json:"hidden"`
+	Banner        Banner        `json:"banner"`
+	ExecHooks     ExecHooks     `json:"exec_hooks"`
+	LaunchForm    []LaunchField `json:"launch_form"`
+	RunOverride   RunOverride   `json:"run_override"`
+	Networks      []string      `json:"networks"`
+	NetworkChoice string        `json:"network_choice"` // all | user
+}
+
+// Profile modes.
+const (
+	ProfileOff      = "off"
+	ProfileEnforced = "enforced"
+	ProfileOptIn    = "opt_in"
+)
+
+// Banner is text shown on the dashboard and session page.
+type Banner struct {
+	Text  string `json:"text"`
+	Level string `json:"level"` // info | warning | critical
+}
+
+// Hook is a command the manager runs in a session (docker exec).
+type Hook struct {
+	Command        string `json:"command"`
+	User           string `json:"user"` // root | user
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+// ExecHooks run at lifecycle points: first_launch once the desktop is
+// ready, assign right after it (with the user's details), go at every connect.
+type ExecHooks struct {
+	FirstLaunch *Hook `json:"first_launch,omitempty"`
+	Assign      *Hook `json:"assign,omitempty"`
+	Go          *Hook `json:"go,omitempty"`
+}
+
+// LaunchField is one question of a workspace's launch form; the answer goes
+// into the container as environment variable Env.
+type LaunchField struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"` // text | select | checkbox
+	Options     []string `json:"options"`
+	Required    bool     `json:"required"`
+	Default     string   `json:"default"`
+	Env         string   `json:"env"`
+	MaxLength   int      `json:"max_length"`
+}
+
+// RunOverride is the validated subset of Docker run options an admin may set.
+type RunOverride struct {
+	Env        map[string]string `json:"env,omitempty"`
+	Hostname   string            `json:"hostname,omitempty"`
+	DNS        []string          `json:"dns,omitempty"`
+	DNSSearch  []string          `json:"dns_search,omitempty"`
+	ExtraHosts []string          `json:"extra_hosts,omitempty"`
+	Tmpfs      map[string]string `json:"tmpfs,omitempty"`
 }
 
 // UpdateAvailable reports whether the registry has a newer manifest for the tag.
@@ -54,19 +117,34 @@ func (w *Workspace) UpdateAvailable() bool {
 
 const wsCols = `w.id, w.name, w.description, w.image, w.image_digest, w.image_status, w.image_error, w.pull_progress,
 	w.remote_digest, w.update_checked_at, w.registry_id, w.family, w.categories, w.thumbnail_url, w.cpu_cores::float8,
-	w.memory_mb, w.shm_mb, w.pids_limit, w.persistent_profile, w.gpu, w.gpu_device, w.force_wayland, w.enabled,
+	w.memory_mb, w.shm_mb, w.pids_limit, w.profile_mode, w.gpu, w.gpu_device, w.force_wayland, w.enabled,
 	w.settings, w.created_at, w.updated_at,
-	coalesce((select array_agg(x.group_id::text order by x.group_id) from workspace_groups x where x.workspace_id = w.id), '{}')`
+	coalesce((select array_agg(x.group_id::text order by x.group_id) from workspace_groups x where x.workspace_id = w.id), '{}'),
+	w.kind, w.link_url, w.hidden, w.banner, w.exec_hooks, w.launch_form, w.run_override, w.networks, w.network_choice`
 
 func scanWorkspace(r pgx.Row) (*Workspace, error) {
 	var w Workspace
-	var progress, settings []byte
+	var progress, settings, banner, hooks, form, override []byte
 	err := r.Scan(&w.ID, &w.Name, &w.Description, &w.Image, &w.ImageDigest, &w.ImageStatus, &w.ImageError, &progress,
 		&w.RemoteDigest, &w.UpdateCheckedAt, &w.RegistryID, &w.Family, &w.Categories, &w.ThumbnailURL, &w.CPUCores,
-		&w.MemoryMB, &w.ShmMB, &w.PidsLimit, &w.PersistentProfile, &w.GPU, &w.GPUDevice, &w.ForceWayland, &w.Enabled,
-		&settings, &w.CreatedAt, &w.UpdatedAt, &w.GroupIDs)
+		&w.MemoryMB, &w.ShmMB, &w.PidsLimit, &w.ProfileMode, &w.GPU, &w.GPUDevice, &w.ForceWayland, &w.Enabled,
+		&settings, &w.CreatedAt, &w.UpdatedAt, &w.GroupIDs,
+		&w.Kind, &w.LinkURL, &w.Hidden, &banner, &hooks, &form, &override, &w.Networks, &w.NetworkChoice)
 	if err != nil {
 		return nil, mapErr(err)
+	}
+	_ = json.Unmarshal(banner, &w.Banner)
+	_ = json.Unmarshal(hooks, &w.ExecHooks)
+	_ = json.Unmarshal(form, &w.LaunchForm)
+	_ = json.Unmarshal(override, &w.RunOverride)
+	if w.LaunchForm == nil {
+		w.LaunchForm = []LaunchField{}
+	}
+	if w.Networks == nil {
+		w.Networks = []string{}
+	}
+	if w.Banner.Level == "" {
+		w.Banner.Level = "info"
 	}
 	if len(progress) > 0 && string(progress) != "null" {
 		var p PullProgress
@@ -108,7 +186,7 @@ func (s *Store) GetWorkspace(ctx context.Context, id string) (*Workspace, error)
 
 // CatalogForUser lists enabled workspaces assigned to any group of userID.
 func (s *Store) CatalogForUser(ctx context.Context, userID string) ([]*Workspace, error) {
-	return s.queryWorkspaces(ctx, `select `+wsCols+` from workspaces w where w.enabled and exists (
+	return s.queryWorkspaces(ctx, `select `+wsCols+` from workspaces w where w.enabled and not w.hidden and exists (
 		select 1 from workspace_groups x join group_members m on m.group_id = x.group_id
 		where x.workspace_id = w.id and m.user_id = $1) order by lower(w.name)`, userID)
 }
@@ -124,24 +202,33 @@ func (s *Store) UserCanLaunch(ctx context.Context, userID, workspaceID string) (
 
 // WorkspacePatch holds optional changes; nil fields are left alone.
 type WorkspacePatch struct {
-	Name              *string
-	Description       *string
-	Image             *string
-	RegistryID        *string
-	Family            *string
-	Categories        *[]string
-	ThumbnailURL      *string
-	CPUCores          *float64
-	MemoryMB          *int
-	ShmMB             *int
-	PidsLimit         *int
-	PersistentProfile *bool
-	GPU               *string
-	GPUDevice         *string
-	ForceWayland      *bool
-	Enabled           *bool
-	Settings          *policy.Values
-	GroupIDs          *[]string
+	Name          *string
+	Description   *string
+	Image         *string
+	RegistryID    *string
+	Family        *string
+	Categories    *[]string
+	ThumbnailURL  *string
+	CPUCores      *float64
+	MemoryMB      *int
+	ShmMB         *int
+	PidsLimit     *int
+	ProfileMode   *string
+	GPU           *string
+	GPUDevice     *string
+	ForceWayland  *bool
+	Enabled       *bool
+	Settings      *policy.Values
+	GroupIDs      *[]string
+	Kind          *string
+	LinkURL       *string
+	Hidden        *bool
+	Banner        *Banner
+	ExecHooks     *ExecHooks
+	LaunchForm    *[]LaunchField
+	RunOverride   *RunOverride
+	Networks      *[]string
+	NetworkChoice *string
 }
 
 func (p *WorkspacePatch) apply(w *Workspace) {
@@ -179,8 +266,35 @@ func (p *WorkspacePatch) apply(w *Workspace) {
 	if p.PidsLimit != nil {
 		w.PidsLimit = *p.PidsLimit
 	}
-	if p.PersistentProfile != nil {
-		w.PersistentProfile = *p.PersistentProfile
+	if p.ProfileMode != nil {
+		w.ProfileMode = *p.ProfileMode
+	}
+	if p.Kind != nil {
+		w.Kind = *p.Kind
+	}
+	if p.LinkURL != nil {
+		w.LinkURL = *p.LinkURL
+	}
+	if p.Hidden != nil {
+		w.Hidden = *p.Hidden
+	}
+	if p.Banner != nil {
+		w.Banner = *p.Banner
+	}
+	if p.ExecHooks != nil {
+		w.ExecHooks = *p.ExecHooks
+	}
+	if p.LaunchForm != nil {
+		w.LaunchForm = *p.LaunchForm
+	}
+	if p.RunOverride != nil {
+		w.RunOverride = *p.RunOverride
+	}
+	if p.Networks != nil {
+		w.Networks = *p.Networks
+	}
+	if p.NetworkChoice != nil {
+		w.NetworkChoice = *p.NetworkChoice
 	}
 	if p.GPU != nil {
 		w.GPU = *p.GPU
@@ -202,7 +316,9 @@ func (p *WorkspacePatch) apply(w *Workspace) {
 // NewWorkspaceDefaults are the defaults of a new workspace.
 func NewWorkspaceDefaults() Workspace {
 	return Workspace{Family: "custom", Categories: []string{}, CPUCores: 2, MemoryMB: 4096, ShmMB: 1024,
-		PidsLimit: 4096, GPU: "none", Enabled: true, ImageStatus: "missing", Settings: policy.Values{}}
+		PidsLimit: 4096, GPU: "none", Enabled: true, ImageStatus: "missing", Settings: policy.Values{},
+		ProfileMode: ProfileOff, Kind: "container", Banner: Banner{Level: "info"}, LaunchForm: []LaunchField{},
+		Networks: []string{}, NetworkChoice: "all"}
 }
 
 func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspace, error) {
@@ -211,12 +327,13 @@ func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspa
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `insert into workspaces (name, description, image, registry_id, family, categories,
-			thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, gpu, gpu_device, force_wayland,
-			enabled, settings)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning id`,
+			thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland,
+			enabled, settings, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) returning id`,
 			w.Name, w.Description, w.Image, w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores,
-			w.MemoryMB, w.ShmMB, w.PidsLimit, w.PersistentProfile, w.GPU, w.GPUDevice, w.ForceWayland, w.Enabled,
-			jsonb(w.Settings)).Scan(&id); err != nil {
+			w.MemoryMB, w.ShmMB, w.PidsLimit, w.ProfileMode, w.GPU, w.GPUDevice, w.ForceWayland, w.Enabled,
+			jsonb(w.Settings), w.Kind, w.LinkURL, w.Hidden, jsonb(w.Banner), jsonb(w.ExecHooks), jsonb(w.LaunchForm),
+			jsonb(w.RunOverride), w.Networks, w.NetworkChoice).Scan(&id); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {
@@ -246,11 +363,13 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, p WorkspacePatch
 		}
 		if _, err := tx.Exec(ctx, `update workspaces set name=$2, description=$3, image=$4, image_digest=$5, image_status=$6,
 			image_error=$7, pull_progress=$8, remote_digest=$9, registry_id=$10, family=$11, categories=$12, thumbnail_url=$13,
-			cpu_cores=$14, memory_mb=$15, shm_mb=$16, pids_limit=$17, persistent_profile=$18, enabled=$19, settings=$20,
-			gpu=$21, gpu_device=$22, force_wayland=$23, updated_at=now() where id=$1`,
+			cpu_cores=$14, memory_mb=$15, shm_mb=$16, pids_limit=$17, profile_mode=$18, enabled=$19, settings=$20,
+			gpu=$21, gpu_device=$22, force_wayland=$23, kind=$24, link_url=$25, hidden=$26, banner=$27, exec_hooks=$28,
+			launch_form=$29, run_override=$30, networks=$31, network_choice=$32, updated_at=now() where id=$1`,
 			id, w.Name, w.Description, w.Image, w.ImageDigest, w.ImageStatus, w.ImageError, progress, w.RemoteDigest,
 			w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores, w.MemoryMB, w.ShmMB, w.PidsLimit,
-			w.PersistentProfile, w.Enabled, jsonb(w.Settings), w.GPU, w.GPUDevice, w.ForceWayland); err != nil {
+			w.ProfileMode, w.Enabled, jsonb(w.Settings), w.GPU, w.GPUDevice, w.ForceWayland, w.Kind, w.LinkURL, w.Hidden,
+			jsonb(w.Banner), jsonb(w.ExecHooks), jsonb(w.LaunchForm), jsonb(w.RunOverride), w.Networks, w.NetworkChoice); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {
