@@ -1,0 +1,78 @@
+package sessions
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"webtopui/internal/runtime"
+	"webtopui/internal/store"
+)
+
+// Target is what the gateway needs to proxy a session.
+type Target struct {
+	SessionID  string
+	UserID     string
+	Addr       string // ip:port inside the session network
+	AuthHeader string // injected Authorization header
+	Origin     string // the session's browser origin
+}
+
+type cachedTarget struct {
+	t   *Target
+	err error
+	at  time.Time
+}
+
+// ErrNotReady means the session exists but cannot take connections.
+var ErrNotReady = errors.New("session is not ready")
+
+const targetTTL = 3 * time.Second
+
+// Target resolves a ready session, cached briefly so asset bursts do not hit the database.
+func (m *Manager) Target(ctx context.Context, id string) (*Target, error) {
+	m.mu.Lock()
+	c, ok := m.cache[id]
+	m.mu.Unlock()
+	if ok && time.Since(c.at) < targetTTL {
+		return c.t, c.err
+	}
+	t, err := m.loadTarget(ctx, id)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	m.mu.Lock()
+	if len(m.cache) > 10000 {
+		m.cache = map[string]cachedTarget{}
+	}
+	m.cache[id] = cachedTarget{t: t, err: err, at: time.Now()}
+	m.mu.Unlock()
+	return t, err
+}
+
+func (m *Manager) loadTarget(ctx context.Context, id string) (*Target, error) {
+	s, err := m.st.GetSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.State != store.StateReady || s.ContainerIP == nil {
+		return nil, ErrNotReady
+	}
+	h, err := m.authHeader(s)
+	if err != nil {
+		return nil, err
+	}
+	return &Target{
+		SessionID:  s.ID,
+		UserID:     s.UserID,
+		Addr:       runtime.Target(*s.ContainerIP),
+		AuthHeader: h,
+		Origin:     m.cfg.SessionOrigin(s.ID),
+	}, nil
+}
+
+func (m *Manager) invalidate(id string) {
+	m.mu.Lock()
+	delete(m.cache, id)
+	m.mu.Unlock()
+}

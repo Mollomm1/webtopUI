@@ -23,15 +23,15 @@ No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
 **Goal:** settle the unknowns in PLAN §7 before committing to the design.
 
 - [x] Decide stack, v0.1 target, session-origin model, license, runtime (PLAN §9, decided 2026-12-08)
-- [ ] **S1** Go reverse-proxy PoC: webtop behind subdomain and `SUBFOLDER` routing, injected basic auth, WSS, audio, mic, gamepad over HTTPS
-- [ ] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke
-- [ ] **S3** Policy matrix: verify every DLP env var and `|locked` on webtop flavors and top LSIO app images; record results as test fixtures
-- [ ] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior
-- [ ] **S5** Recording PoC: `SELKIES_RECORDING_SOCKET` → ffmpeg → MP4 (audio?); capture audit-webhook payload samples
-- [ ] **S6** Input-idle detection approach
-- [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only)
-- [ ] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md`
-- [ ] ADRs written for each decision in `docs/adr/`
+- [x] **S1** Go reverse-proxy PoC: webtop behind subdomain and `SUBFOLDER` routing, injected basic auth, WSS, audio, mic, gamepad over HTTPS ([result](docs/spikes/s1-proxy.md); mic and gamepad with real devices still to be tried by hand)
+- [ ] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke (deferred to Phase 2, sharing)
+- [x] **S3** Policy matrix: verify every DLP env var and `|locked` on webtop flavors and top LSIO app images; record results as test fixtures ([result](docs/spikes/s3-policy-matrix.md): 6 images, fixtures in `test/integration/testdata`)
+- [x] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior ([result](docs/spikes/s4-lifecycle.md); pause and stop/start are measured in Phase 2, which adds them)
+- [ ] **S5** Recording PoC: `SELKIES_RECORDING_SOCKET` → ffmpeg → MP4 (audio?); capture audit-webhook payload samples (deferred to Phase 3, recording)
+- [ ] **S6** Input-idle detection approach (deferred to Phase 2, idle disconnect)
+- [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only) (deferred: only path routing needs it)
+- [x] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md` (`cmd/webtopui-agent` arrives with Phase 4)
+- [x] ADRs written for each decision in `docs/adr/`
 
 **Exit criteria:** every spike has a written result; PLAN.md updated; CI green on an empty skeleton.
 
@@ -43,43 +43,44 @@ No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
 isolated webtop sessions from a dashboard without exposing a single container port.
 
 **Platform**
-- [ ] Manager binary with embedded SPA, Postgres, migrations, config file and env
-- [ ] Local Docker runtime driver (create/start/stop/remove, labels, reconcile on boot)
-- [ ] Gateway: HTTPS (built-in ACME or behind an external proxy), session routing, per-session credential injection, WebSocket proxying, activity tracking
-- [ ] Internal session network with inter-container communication (ICC) disabled; never publish ports
-- [ ] Resource limits: CPU, memory, `shm_size`, `pids_limit`
+- [x] Manager binary with embedded SPA, Postgres, migrations, config file and env
+- [x] Local Docker runtime driver (create/start/stop/remove, labels, reconcile on boot)
+- [x] Gateway: HTTPS (built-in ACME or behind an external proxy), session routing, per-session credential injection, WebSocket proxying, activity tracking
+- [x] Internal session network with inter-container communication (ICC) disabled; never publish ports (one bridge network per session, [ADR 0006](docs/adr/0006-network-per-session.md))
+- [x] Resource limits: CPU, memory, `shm_size`, `pids_limit`
 
 **Identity**
-- [ ] Local users (argon2id), login/logout, password policy, lockout
-- [ ] Admin vs. user role; first-run admin bootstrap
-- [ ] Groups (basic) with workspace assignment
+- [x] Local users (argon2id), login/logout, password policy, lockout
+- [x] Admin vs. user role; first-run admin bootstrap
+- [x] Groups (basic) with workspace assignment
 
 **Workspaces**
-- [ ] Built-in registry: webtop flavors and curated LSIO Selkies app images; install = pull with progress
-- [ ] Custom image workspaces; categories, thumbnails, descriptions
-- [ ] Image digest pinning and an "update available" indicator
+- [x] Built-in registry: webtop flavors and curated LSIO Selkies app images; install = pull with progress
+- [x] Custom image workspaces; categories, thumbnails, descriptions
+- [x] Image digest pinning and an "update available" indicator
 
 **Sessions**
-- [ ] Launch → ready → connect (new tab or embedded view), delete
-- [ ] Resume existing session from dashboard (any device)
-- [ ] `max_sessions_per_user`, `session_time_limit`, keepalive expiration (delete)
-- [ ] Client language/timezone passthrough (`LC_ALL`, `TZ`)
-- [ ] Persistent profile per user and workspace (local volume), on/off per workspace
+- [x] Launch → ready → connect (new tab or embedded view), delete
+- [x] Resume existing session from dashboard (any device)
+- [x] `max_sessions_per_user`, `session_time_limit`, keepalive expiration (delete)
+- [x] Client language/timezone passthrough (`LC_ALL`, `TZ`)
+- [x] Persistent profile per user and workspace (local volume), on/off per workspace
 
 **Policies v1** (group-level, translated to Selkies env with `|locked`)
-- [ ] Clipboard up/down/seamless, uploads, downloads, printing
-- [ ] Audio, microphone, webcam, gamepad
-- [ ] Sudo / `HARDEN_DESKTOP` / kiosk toggles
-- [ ] Per-image compatibility warnings in the admin UI
+- [x] Clipboard up/down/seamless, uploads, downloads, printing
+- [x] Audio, microphone, webcam, gamepad
+- [x] Sudo / `HARDEN_DESKTOP` / kiosk toggles
+- [x] Per-image compatibility warnings in the admin UI
 
 **UI**
-- [ ] User dashboard: catalog, search, running sessions, launch/resume/delete
-- [ ] Admin console: users, groups, workspaces, live sessions (terminate)
+- [x] User dashboard: catalog, search, running sessions, launch/resume/delete
+- [x] Admin console: users, groups, workspaces, live sessions (terminate)
 
 **Release**
-- [ ] `docker-compose.yml`, install guide, upgrade notes, multi-arch images (amd64/arm64)
+- [x] `docker-compose.yml`, install guide, upgrade notes, multi-arch images (amd64/arm64)
 
 **Exit criteria:** E2E test (Playwright) covers login → launch → stream → policy lock visible → delete. Ten concurrent sessions on a reference host. No container port reachable from the LAN.
+All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md).
 
 ---
 

@@ -1,0 +1,949 @@
+openapi: 3.1.0
+info:
+  title: webtopUI API
+  version: 0.1.0
+  description: |
+    REST API of the webtopUI manager. The dashboard SPA uses the same API.
+
+    Authentication (v0.1): a session cookie set by `POST /auth/login`.
+    Every state-changing request (POST, PUT, PATCH, DELETE) must also send the
+    `X-CSRF-Token` header with the `csrf_token` returned by `/auth/login`,
+    `/auth/me` or `/setup`. Requests whose `Origin` is not the dashboard origin are
+    rejected.
+
+    Admin endpoints live under `/admin/*` and require the `admin` role.
+  license:
+    name: WTFPL
+servers:
+  - url: /api/v1
+tags:
+  - name: system
+  - name: auth
+  - name: user
+  - name: admin
+security:
+  - cookieAuth: []
+paths:
+  /info:
+    get:
+      tags: [system]
+      operationId: getInfo
+      summary: Public server info, including whether first-run setup is pending.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Info' }
+  /setup:
+    post:
+      tags: [system]
+      operationId: completeSetup
+      summary: Create the first admin account (only while no user exists).
+      description: |
+        `setup_token` is printed in the manager log on first start. The call
+        logs the new admin in and returns the same body as `/auth/login`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetupRequest' }
+      responses:
+        '200':
+          description: Admin created and logged in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Logged in; sets the session cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+        '423':
+          description: Account locked after too many failed attempts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      responses:
+        '204': { description: Logged out }
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string }
+      responses:
+        '204': { description: Password changed }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /catalog:
+    get:
+      tags: [user]
+      operationId: listCatalog
+      summary: Workspaces the current user may launch.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CatalogItem' }
+  /sessions:
+    get:
+      tags: [user]
+      operationId: listMySessions
+      summary: The current user's sessions that have not ended.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+    post:
+      tags: [user]
+      operationId: createSession
+      summary: Launch a workspace. Returns at once; poll the session until `ready`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSessionRequest' }
+      responses:
+        '202':
+          description: Launch started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: |
+            Session limit reached (`code` = `max_sessions`), workspace image not installed
+            (`code` = `image_not_ready`), or the workspace keeps a persistent profile and the
+            user already has a session of it (`code` = `profile_in_use`, with `session_id`):
+            a profile is never mounted by two sessions at once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    get:
+      tags: [user]
+      operationId: getSession
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [user]
+      operationId: deleteSession
+      summary: Destroy the session and its container.
+      responses:
+        '202':
+          description: Termination started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/connect:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [user]
+      operationId: connectSession
+      summary: Get a one-time URL that opens the desktop (valid 60 s, single use).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectResponse' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /sessions/{id}/keepalive:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [user]
+      operationId: keepaliveSession
+      summary: Reset the keepalive expiration timer.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/policy-definitions:
+    get:
+      tags: [admin]
+      operationId: listPolicyDefinitions
+      summary: Every policy setting, with type, default, and where it may be set.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PolicyDefinition' }
+  /admin/settings:
+    get:
+      tags: [admin]
+      operationId: getSystemSettings
+      responses:
+        '200':
+          description: System-level policy values (overriding built-in defaults)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemSettings' }
+    put:
+      tags: [admin]
+      operationId: putSystemSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SystemSettings' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemSettings' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /admin/users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+    post:
+      tags: [admin]
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    get:
+      tags: [admin]
+      operationId: getUser
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUserRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin]
+      operationId: deleteUser
+      summary: Delete a user. Their sessions are terminated first.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}/password:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin]
+      operationId: resetUserPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+                must_change_password: { type: boolean, default: true }
+      responses:
+        '204': { description: Password reset; the user's login sessions are revoked }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}/unlock:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin]
+      operationId: unlockUser
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/groups:
+    get:
+      tags: [admin]
+      operationId: listGroups
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Group' }
+    post:
+      tags: [admin]
+      operationId: createGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/groups/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    get:
+      tags: [admin]
+      operationId: getGroup
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin]
+      operationId: updateGroup
+      description: Fields left out are unchanged. `settings`, `member_ids` and `workspace_ids` replace the whole value when given.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin]
+      operationId: deleteGroup
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/registry:
+    get:
+      tags: [admin]
+      operationId: listRegistry
+      summary: Built-in workspace registry (webtop flavors and LinuxServer Selkies app images).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RegistryEntry' }
+  /admin/registry/{id}/install:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [admin]
+      operationId: installRegistryEntry
+      summary: Create a workspace from a registry entry and start pulling its image.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                group_ids:
+                  type: array
+                  items: { type: string, format: uuid }
+                  description: Groups that may launch it. Defaults to the "All Users" group.
+      responses:
+        '201':
+          description: Created; the image pull runs in the background
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/workspaces:
+    get:
+      tags: [admin]
+      operationId: listWorkspaces
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Workspace' }
+    post:
+      tags: [admin]
+      operationId: createWorkspace
+      summary: Create a custom-image workspace. The image is pulled in the background.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/workspaces/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    get:
+      tags: [admin]
+      operationId: getWorkspace
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin]
+      operationId: updateWorkspace
+      description: Fields left out are unchanged. Changing `image` re-pulls it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin]
+      operationId: deleteWorkspace
+      description: Fails with 409 while sessions of this workspace are running.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/workspaces/{id}/pull:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin]
+      operationId: pullWorkspaceImage
+      summary: Pull the workspace's image tag again and pin the new digest (install or update).
+      responses:
+        '202':
+          description: Pull started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/workspaces/{id}/check-update:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin]
+      operationId: checkWorkspaceUpdate
+      summary: Compare the pinned digest with the registry's current digest for the tag.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '404': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+
+  /admin/sessions:
+    get:
+      tags: [admin]
+      operationId: listAllSessions
+      summary: Every live session (all users).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+  /admin/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    delete:
+      tags: [admin]
+      operationId: terminateSession
+      responses:
+        '202':
+          description: Termination started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: webtopui_session
+      description: Named `__Host-webtopui_session` when the public URL is HTTPS.
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SessionID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z2-7]{16}$' }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: Human-readable message }
+        code: { type: string, description: Machine-readable code }
+        fields:
+          type: object
+          additionalProperties: { type: string }
+          description: Per-field validation messages
+        session_id: { type: string, description: The conflicting session (`code` = `profile_in_use`) }
+
+    Info:
+      type: object
+      required: [version, setup_required, routing_mode]
+      properties:
+        version: { type: string }
+        setup_required: { type: boolean }
+        routing_mode: { type: string, enum: [subdomain, path] }
+        password_min_length: { type: integer }
+
+    SetupRequest:
+      type: object
+      required: [setup_token, username, password]
+      properties:
+        setup_token: { type: string }
+        username: { type: string }
+        password: { type: string }
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+
+    Me:
+      type: object
+      required: [user, csrf_token]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        csrf_token: { type: string }
+
+    Role:
+      type: string
+      enum: [admin, user]
+
+    User:
+      type: object
+      required: [id, username, display_name, email, role, disabled, locked, must_change_password, created_at, group_ids]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        disabled: { type: boolean }
+        locked: { type: boolean, description: Locked out after failed logins }
+        locked_until: { type: [string, 'null'], format: date-time }
+        must_change_password: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_login_at: { type: [string, 'null'], format: date-time }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    CreateUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$' }
+        password: { type: string }
+        display_name: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        must_change_password: { type: boolean }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Extra groups. Groups with `auto_add_users` are always added.
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        display_name: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        disabled: { type: boolean }
+        must_change_password: { type: boolean }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    PolicyValues:
+      type: object
+      description: Map of policy key to value (boolean, integer or string, by the key's type).
+      additionalProperties:
+        oneOf:
+          - { type: boolean }
+          - { type: integer }
+          - { type: string }
+
+    Group:
+      type: object
+      required: [id, name, description, priority, auto_add_users, is_system, settings, member_ids, workspace_ids, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        priority:
+          type: integer
+          description: Lower number wins when two groups set the same policy (as in Kasm).
+        auto_add_users: { type: boolean, description: New users join this group automatically }
+        is_system: { type: boolean, description: The built-in "All Users" group, which cannot be deleted }
+        settings: { $ref: '#/components/schemas/PolicyValues' }
+        member_ids:
+          type: array
+          items: { type: string, format: uuid }
+        workspace_ids:
+          type: array
+          items: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+
+    GroupInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        priority: { type: integer, minimum: 1, maximum: 1000 }
+        auto_add_users: { type: boolean }
+        settings: { $ref: '#/components/schemas/PolicyValues' }
+        member_ids:
+          type: array
+          items: { type: string, format: uuid }
+        workspace_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    PolicyDefinition:
+      type: object
+      required: [key, type, label, description, category, default, scopes]
+      properties:
+        key: { type: string }
+        type: { type: string, enum: [bool, int, enum] }
+        label: { type: string }
+        description: { type: string }
+        category: { type: string, description: 'UI section: Sessions, Clipboard & files, Devices, Desktop' }
+        unit: { type: string, description: 'Display unit for int values, e.g. "seconds"' }
+        default:
+          oneOf:
+            - { type: boolean }
+            - { type: integer }
+            - { type: string }
+        options:
+          type: array
+          items: { type: string }
+          description: Allowed values for enum settings
+        min: { type: integer }
+        max: { type: integer }
+        scopes:
+          type: array
+          items: { type: string, enum: [system, group, workspace] }
+
+    SystemSettings:
+      type: object
+      required: [values]
+      properties:
+        values: { $ref: '#/components/schemas/PolicyValues' }
+
+    ImageFamily:
+      type: string
+      enum: [webtop, app, custom]
+      description: webtop = full desktop image; app = single-app LinuxServer Selkies image; custom = any other image
+
+    ImageStatus:
+      type: string
+      enum: [missing, pulling, ready, error]
+
+    PullProgress:
+      type: object
+      required: [current_bytes, total_bytes]
+      properties:
+        current_bytes: { type: integer }
+        total_bytes: { type: integer }
+        status: { type: string }
+
+    CompatWarning:
+      type: object
+      required: [key, message]
+      properties:
+        key: { type: string, description: Policy key, or "*" for the whole image }
+        message: { type: string }
+
+    Workspace:
+      type: object
+      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, persistent_profile, enabled, settings, group_ids, compat_warnings, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        image: { type: string, description: 'Image reference with tag, e.g. lscr.io/linuxserver/webtop:ubuntu-xfce' }
+        image_digest: { type: [string, 'null'], description: 'Pinned digest (sha256:...) that sessions launch' }
+        image_status: { $ref: '#/components/schemas/ImageStatus' }
+        image_error: { type: [string, 'null'] }
+        pull_progress:
+          oneOf:
+            - $ref: '#/components/schemas/PullProgress'
+            - type: 'null'
+        update_available: { type: boolean }
+        remote_digest: { type: [string, 'null'] }
+        update_checked_at: { type: [string, 'null'], format: date-time }
+        registry_id: { type: [string, 'null'] }
+        family: { $ref: '#/components/schemas/ImageFamily' }
+        categories:
+          type: array
+          items: { type: string }
+        thumbnail_url: { type: string }
+        cpu_cores: { type: number, description: '0 = unlimited' }
+        memory_mb: { type: integer, description: '0 = unlimited' }
+        shm_mb: { type: integer }
+        pids_limit: { type: integer, description: '0 = unlimited' }
+        persistent_profile: { type: boolean, description: Keep /config in a per-user volume across sessions. A user can then run one session of this workspace at a time. }
+        enabled: { type: boolean }
+        settings: { $ref: '#/components/schemas/PolicyValues' }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+        compat_warnings:
+          type: array
+          items: { $ref: '#/components/schemas/CompatWarning' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    WorkspaceInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        image: { type: string }
+        family: { $ref: '#/components/schemas/ImageFamily' }
+        categories:
+          type: array
+          items: { type: string }
+        thumbnail_url: { type: string }
+        cpu_cores: { type: number, minimum: 0, maximum: 256 }
+        memory_mb: { type: integer, minimum: 0 }
+        shm_mb: { type: integer, minimum: 64 }
+        pids_limit: { type: integer, minimum: 0 }
+        persistent_profile: { type: boolean }
+        enabled: { type: boolean }
+        settings: { $ref: '#/components/schemas/PolicyValues' }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    RegistryEntry:
+      type: object
+      required: [id, name, description, image, family, categories, thumbnail_url]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        image: { type: string }
+        family: { $ref: '#/components/schemas/ImageFamily' }
+        categories:
+          type: array
+          items: { type: string }
+        thumbnail_url: { type: string }
+        architectures:
+          type: array
+          items: { type: string }
+        installed_workspace_id: { type: [string, 'null'], format: uuid }
+
+    CatalogItem:
+      type: object
+      required: [id, name, description, categories, thumbnail_url, family, available]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        categories:
+          type: array
+          items: { type: string }
+        thumbnail_url: { type: string }
+        family: { $ref: '#/components/schemas/ImageFamily' }
+        available: { type: boolean, description: False while the image is not pulled yet }
+
+    SessionState:
+      type: string
+      enum: [requested, pulling, creating, starting, ready, terminating, terminated, error]
+
+    Session:
+      type: object
+      required: [id, workspace_id, workspace_name, thumbnail_url, user_id, username, state, created_at, connections]
+      properties:
+        id: { type: string }
+        workspace_id: { type: [string, 'null'], format: uuid }
+        workspace_name: { type: string }
+        thumbnail_url: { type: string }
+        user_id: { type: string, format: uuid }
+        username: { type: string }
+        state: { $ref: '#/components/schemas/SessionState' }
+        error: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        ready_at: { type: [string, 'null'], format: date-time }
+        last_activity_at: { type: [string, 'null'], format: date-time }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the session will be deleted (session time limit or keepalive expiration, whichever comes first)
+        connections: { type: integer, description: Open stream connections through the gateway }
+        language: { type: string, description: 'LC_ALL passed to the session, e.g. en_US.UTF-8 (empty: image default)' }
+        timezone: { type: string, description: 'TZ passed to the session (empty: image default)' }
+        policy:
+          $ref: '#/components/schemas/PolicyValues'
+          description: Resolved policy frozen at launch
+
+    CreateSessionRequest:
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id: { type: string, format: uuid }
+        language: { type: string, description: 'Browser language, e.g. en-US (passed as LC_ALL)' }
+        timezone: { type: string, description: 'IANA time zone, e.g. Europe/Paris (passed as TZ)' }
+
+    ConnectResponse:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, description: Open in a new tab or an iframe }

@@ -1,0 +1,98 @@
+# Configuration reference
+
+The manager reads an optional YAML file (`-config`, or `WEBTOPUI_CONFIG`;
+default `/etc/webtopui/config.yaml`, ignored when absent), then environment
+variables, which win. Every variable also accepts a `_FILE` form
+(`WEBTOPUI_DATABASE_URL_FILE=/run/secrets/db_url`) for Docker secrets.
+Invalid settings stop the manager at start-up with a message naming the key.
+
+Durations use Go syntax: `90s`, `15m`, `6h`, `168h`.
+
+## Core
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `public_url` | `WEBTOPUI_PUBLIC_URL` | `http://localhost:8080` | The dashboard URL users type, scheme and host (and port) only. Must be `https://` unless TLS is `off`. |
+| `listen` | `WEBTOPUI_LISTEN` | `:8080` | Address of the main listener (HTTPS unless TLS is `off`). |
+| `database_url` | `WEBTOPUI_DATABASE_URL` | *(required)* | PostgreSQL URL. Migrations run automatically at start-up. |
+| `data_dir` | `WEBTOPUI_DATA_DIR` | `/data` | Generated secret key, self-signed CA and certificates, ACME state. |
+| `secret_key` | `WEBTOPUI_SECRET_KEY` | generated | At least 32 characters. Signs logins and desktop cookies and encrypts session credentials. Generated into `data_dir/secret.key` when empty; changing it signs everybody out and makes running sessions unreachable until relaunched. |
+| `trusted_proxies` | `WEBTOPUI_TRUSTED_PROXIES` | *(none)* | Comma-separated CIDRs or IPs whose `X-Forwarded-For` is honored (login rate limits, audit log). |
+
+## Routing
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `routing.mode` | `WEBTOPUI_ROUTING_MODE` | `subdomain` | `subdomain`: each session at `<id>.<session_domain>` (needs wildcard DNS and certificate). `path`: sessions at `/s/<id>/` on the dashboard origin, reduced isolation (see [install.md](install.md#path-routing-fallback)). |
+| `routing.session_domain` | `WEBTOPUI_SESSION_DOMAIN` | public URL host | Parent domain of session origins. The public URL's port is reused. |
+
+## TLS
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `tls.mode` | `WEBTOPUI_TLS_MODE` | `off` (compose: `selfsigned`) | `off`, `selfsigned`, `manual` or `acme`. |
+| `tls.cert_file`, `tls.key_file` | `WEBTOPUI_TLS_CERT_FILE`, `WEBTOPUI_TLS_KEY_FILE` | | PEM files for `manual`; reloaded when they change. |
+| `tls.http_listen` | `WEBTOPUI_TLS_HTTP_LISTEN` | *(off)* | Extra plain-HTTP listener that redirects to HTTPS and answers ACME HTTP-01. |
+| `tls.acme.email` | `WEBTOPUI_ACME_EMAIL` | | ACME account contact. |
+| `tls.acme.ca` | `WEBTOPUI_ACME_CA` | Let's Encrypt | ACME directory URL (e.g. the staging CA while testing). |
+| `tls.acme.dns_provider` | `WEBTOPUI_ACME_DNS_PROVIDER` | | `cloudflare`. Required with subdomain routing (wildcard certificates need DNS-01). |
+| `tls.acme.dns_api_token` | `WEBTOPUI_ACME_DNS_API_TOKEN` | | Cloudflare API token with *Zone → DNS → Edit*. |
+
+## Docker
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `docker.host` | `WEBTOPUI_DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker Engine API (`unix://` or `tcp://`). |
+| `docker.session_network_pool` | `WEBTOPUI_SESSION_NETWORK_POOL` | `10.213.0.0/16` | IPv4 range carved into one bridge network per session. Pick a range unused on your LAN and by other Docker networks. |
+| `docker.session_subnet_bits` | `WEBTOPUI_SESSION_SUBNET_BITS` | `28` | Prefix length of each session network (/28 → 4096 sessions in a /16). |
+| `docker.self_container` | `WEBTOPUI_SELF_CONTAINER` | auto | The manager's container name or ID, so it can join session networks. Detected automatically; set it if detection fails. |
+| `docker.instance_id` | `WEBTOPUI_INSTANCE_ID` | `default` | Label value separating installs that share a Docker host. Each install only reconciles and cleans up its own containers. |
+| `docker.container_prefix` | `WEBTOPUI_CONTAINER_PREFIX` | `webtopui` | Names: `<prefix>-<session>`, `<prefix>-net-<session>`, `<prefix>-profile-<user>-<workspace>`. |
+| `docker.image_check_interval` | `WEBTOPUI_IMAGE_CHECK_INTERVAL` | `6h` | How often installed images are compared with their registry digest to show *Update available*. `0` disables the checks. |
+
+## Bootstrap, security, logging
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `bootstrap.admin_username`, `bootstrap.admin_password` | `WEBTOPUI_ADMIN_USERNAME`, `WEBTOPUI_ADMIN_PASSWORD` | | Create this administrator at start-up while none exists. Without them, a one-time setup token is printed to the log. |
+| `security.password_min_length` | `WEBTOPUI_PASSWORD_MIN_LENGTH` | `10` | Minimum 8. Passwords also need two character classes (unless 16+ characters) and must differ from the username. |
+| `security.lockout_threshold` | `WEBTOPUI_LOCKOUT_THRESHOLD` | `5` | Failed logins before the account is locked; `0` disables lockout. Admins can unlock from the console. |
+| `security.lockout_duration` | `WEBTOPUI_LOCKOUT_DURATION` | `15m` | |
+| `security.login_lifetime` | `WEBTOPUI_LOGIN_LIFETIME` | `168h` | Absolute lifetime of a dashboard login. |
+| `security.login_idle_timeout` | `WEBTOPUI_LOGIN_IDLE_TIMEOUT` | `24h` | A login unused this long ends. Ending a login also cuts its desktop connections. |
+| `log.level` | `WEBTOPUI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+| `log.format` | `WEBTOPUI_LOG_FORMAT` | `text` | `text` or `json`. |
+
+Independently of account lockout, each client address may fail to sign in 20
+times per minute; successful sign-ins do not count. Behind a reverse proxy,
+set `trusted_proxies`, or every user shares the proxy's address.
+
+## Example file
+
+```yaml
+public_url: https://webtop.example.com
+database_url: postgres://webtopui:secret@db:5432/webtopui?sslmode=disable
+routing:
+  mode: subdomain
+tls:
+  mode: acme
+  acme:
+    email: admin@example.com
+    dns_provider: cloudflare
+    dns_api_token: "<token>"   # or WEBTOPUI_ACME_DNS_API_TOKEN_FILE
+docker:
+  session_network_pool: 10.213.0.0/16
+  image_check_interval: 12h
+security:
+  lockout_threshold: 10
+```
+
+## Policies
+
+Per-session behaviour (clipboard, file transfer, printing, audio, microphone,
+webcam, gamepad, sudo, hardening, kiosk, session limits) is not configured
+here but in the admin console: **Settings** (system defaults), **Groups** and
+**Workspaces**. A workspace setting wins over group settings; among groups the
+lowest priority number wins (ties by name); groups win over system settings.
+The resolved policy is frozen when a session launches. See
+[ADR 0007](adr/0007-policy-resolution-and-enforcement.md).
