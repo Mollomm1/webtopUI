@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,23 +23,59 @@ type User struct {
 	UpdatedAt          time.Time  `json:"-"`
 	LastLoginAt        *time.Time `json:"last_login_at"`
 	GroupIDs           []string   `json:"group_ids"`
+
+	// Realm is local, oidc, saml or ldap; ProviderID is set for the others.
+	Realm        string
+	ProviderID   *string
+	ProviderName *string
+	ExternalID   *string
+	Attributes   map[string]string
+	// TOTPSecretEnc is the sealed TOTP secret (nil = TOTP off).
+	TOTPSecretEnc []byte
+	TOTPLastStep  int64
+	WebAuthnCount int
+	RecoveryCount int
 }
+
+// HasMFA reports whether the user has any second factor.
+func (u *User) HasMFA() bool { return u.TOTPSecretEnc != nil || u.WebAuthnCount > 0 }
 
 // Locked reports whether the account is locked out at now.
 func (u *User) Locked(now time.Time) bool { return u.LockedUntil != nil && u.LockedUntil.After(now) }
 
 const userCols = `u.id, u.username, u.display_name, u.email, u.role, u.password_hash, u.disabled,
 	u.must_change_password, u.failed_logins, u.locked_until, u.created_at, u.updated_at, u.last_login_at,
-	coalesce((select array_agg(gm.group_id::text order by gm.group_id) from group_members gm where gm.user_id = u.id), '{}')`
+	coalesce((select array_agg(gm.group_id::text order by gm.group_id) from group_members gm where gm.user_id = u.id), '{}'),
+	u.realm, u.provider_id, (select p.name from auth_providers p where p.id = u.provider_id), u.external_id,
+	u.attributes, u.totp_secret_enc, u.totp_last_step,
+	(select count(*) from webauthn_credentials w where w.user_id = u.id),
+	(select count(*) from recovery_codes c where c.user_id = u.id)`
 
 func scanUser(r pgx.Row) (*User, error) {
 	var u User
+	var attrs []byte
 	err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.PasswordHash, &u.Disabled,
-		&u.MustChangePassword, &u.FailedLogins, &u.LockedUntil, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &u.GroupIDs)
+		&u.MustChangePassword, &u.FailedLogins, &u.LockedUntil, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &u.GroupIDs,
+		&u.Realm, &u.ProviderID, &u.ProviderName, &u.ExternalID, &attrs, &u.TOTPSecretEnc, &u.TOTPLastStep,
+		&u.WebAuthnCount, &u.RecoveryCount)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	u.Attributes = decodeStringMap(attrs)
 	return &u, nil
+}
+
+func decodeStringMap(b []byte) map[string]string {
+	m := map[string]string{}
+	var raw map[string]any
+	if json.Unmarshal(b, &raw) == nil {
+		for k, v := range raw {
+			if s, ok := v.(string); ok {
+				m[k] = s
+			}
+		}
+	}
+	return m
 }
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
@@ -51,9 +88,19 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 func (s *Store) CreateUser(ctx context.Context, u *User, groupIDs []string) (*User, error) {
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `insert into users (username, display_name, email, role, password_hash, must_change_password)
-			values ($1,$2,$3,$4,$5,$6) returning id`,
-			u.Username, u.DisplayName, u.Email, u.Role, u.PasswordHash, u.MustChangePassword).Scan(&id)
+		realm := u.Realm
+		if realm == "" {
+			realm = "local"
+		}
+		attrs := u.Attributes
+		if attrs == nil {
+			attrs = map[string]string{}
+		}
+		err := tx.QueryRow(ctx, `insert into users (username, display_name, email, role, password_hash, must_change_password,
+			realm, provider_id, external_id, attributes)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+			u.Username, u.DisplayName, u.Email, u.Role, u.PasswordHash, u.MustChangePassword,
+			realm, u.ProviderID, u.ExternalID, jsonb(attrs)).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -130,6 +177,7 @@ type UserPatch struct {
 	Disabled           *bool
 	MustChangePassword *bool
 	GroupIDs           *[]string
+	Attributes         *map[string]string
 }
 
 func (s *Store) UpdateUser(ctx context.Context, id string, p UserPatch) (*User, error) {
@@ -153,9 +201,12 @@ func (s *Store) UpdateUser(ctx context.Context, id string, p UserPatch) (*User, 
 		if p.MustChangePassword != nil {
 			u.MustChangePassword = *p.MustChangePassword
 		}
+		if p.Attributes != nil {
+			u.Attributes = *p.Attributes
+		}
 		if _, err := tx.Exec(ctx, `update users set display_name=$2, email=$3, role=$4, disabled=$5,
-			must_change_password=$6, updated_at=now() where id=$1`,
-			id, u.DisplayName, u.Email, u.Role, u.Disabled, u.MustChangePassword); err != nil {
+			must_change_password=$6, attributes=$7, updated_at=now() where id=$1`,
+			id, u.DisplayName, u.Email, u.Role, u.Disabled, u.MustChangePassword, jsonb(u.Attributes)); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {
@@ -174,13 +225,15 @@ func (s *Store) UpdateUser(ctx context.Context, id string, p UserPatch) (*User, 
 func setUserGroups(ctx context.Context, tx pgx.Tx, userID string, groupIDs []string, replace bool) error {
 	if replace {
 		if _, err := tx.Exec(ctx, `delete from group_members gm using groups g
-			where gm.group_id = g.id and gm.user_id = $1 and not g.auto_add_users and not (gm.group_id::text = any($2))`,
+			where gm.group_id = g.id and gm.user_id = $1 and not g.auto_add_users and gm.source = 'manual'
+			and not (gm.group_id::text = any($2))`,
 			userID, groupIDs); err != nil {
 			return err
 		}
 	}
 	for _, g := range groupIDs {
-		if _, err := tx.Exec(ctx, `insert into group_members (group_id, user_id) values ($1, $2) on conflict do nothing`, g, userID); err != nil {
+		if _, err := tx.Exec(ctx, `insert into group_members (group_id, user_id) values ($1, $2)
+			on conflict (group_id, user_id) do update set source = 'manual'`, g, userID); err != nil {
 			return err
 		}
 	}
@@ -248,36 +301,96 @@ func (s *Store) Unlock(ctx context.Context, id string) (*User, error) {
 // ---- dashboard logins ----
 
 type AuthSession struct {
-	ID         string
-	UserID     string
-	CSRFToken  string
-	CreatedAt  time.Time
-	LastSeenAt time.Time
-	ExpiresAt  time.Time
+	ID                string
+	UserID            string
+	CSRFToken         string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	MFAEnrollRequired bool
+	// SSO login details, for single logout.
+	ProviderID      *string
+	SSOSubject      string
+	SSOSession      string
+	SSONameIDFormat string
+	IDTokenEnc      []byte
 }
 
-func (s *Store) CreateAuthSession(ctx context.Context, userID string, tokenHash []byte, csrf, ip, ua string, expires time.Time) (*AuthSession, error) {
-	a := AuthSession{UserID: userID, CSRFToken: csrf, ExpiresAt: expires}
-	err := s.pool.QueryRow(ctx, `insert into auth_sessions (user_id, token_hash, csrf_token, ip, user_agent, expires_at)
-		values ($1,$2,$3,$4,$5,$6) returning id, created_at, last_seen_at`,
-		userID, tokenHash, csrf, ip, ua, expires).Scan(&a.ID, &a.CreatedAt, &a.LastSeenAt)
+// NewLogin describes a login to create.
+type NewLogin struct {
+	UserID            string
+	TokenHash         []byte
+	CSRF, IP, UA      string
+	Expires           time.Time
+	MFAEnrollRequired bool
+	ProviderID        *string
+	SSOSubject        string
+	SSOSession        string
+	SSONameIDFormat   string
+	IDTokenEnc        []byte
+}
+
+func (s *Store) CreateAuthSession(ctx context.Context, n NewLogin) (*AuthSession, error) {
+	a := AuthSession{UserID: n.UserID, CSRFToken: n.CSRF, ExpiresAt: n.Expires, MFAEnrollRequired: n.MFAEnrollRequired,
+		ProviderID: n.ProviderID, SSOSubject: n.SSOSubject, SSOSession: n.SSOSession, SSONameIDFormat: n.SSONameIDFormat,
+		IDTokenEnc: n.IDTokenEnc}
+	err := s.pool.QueryRow(ctx, `insert into auth_sessions (user_id, token_hash, csrf_token, ip, user_agent, expires_at,
+		mfa_enroll_required, provider_id, sso_subject, sso_session, sso_name_id_format, id_token_enc)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id, created_at, last_seen_at`,
+		n.UserID, n.TokenHash, n.CSRF, n.IP, n.UA, n.Expires, n.MFAEnrollRequired, n.ProviderID, n.SSOSubject,
+		n.SSOSession, n.SSONameIDFormat, n.IDTokenEnc).Scan(&a.ID, &a.CreatedAt, &a.LastSeenAt)
 	return &a, mapErr(err)
+}
+
+const authCols = `id, user_id, csrf_token, created_at, last_seen_at, expires_at, mfa_enroll_required, provider_id,
+	sso_subject, sso_session, sso_name_id_format, id_token_enc`
+
+func scanAuth(r pgx.Row) (*AuthSession, error) {
+	var a AuthSession
+	err := r.Scan(&a.ID, &a.UserID, &a.CSRFToken, &a.CreatedAt, &a.LastSeenAt, &a.ExpiresAt, &a.MFAEnrollRequired,
+		&a.ProviderID, &a.SSOSubject, &a.SSOSession, &a.SSONameIDFormat, &a.IDTokenEnc)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &a, nil
 }
 
 // GetAuthSession returns the unexpired login for tokenHash and its user.
 func (s *Store) GetAuthSession(ctx context.Context, tokenHash []byte) (*AuthSession, *User, error) {
-	var a AuthSession
-	err := s.pool.QueryRow(ctx, `select id, user_id, csrf_token, created_at, last_seen_at, expires_at
-		from auth_sessions where token_hash=$1 and expires_at > now()`, tokenHash).
-		Scan(&a.ID, &a.UserID, &a.CSRFToken, &a.CreatedAt, &a.LastSeenAt, &a.ExpiresAt)
+	a, err := scanAuth(s.pool.QueryRow(ctx, `select `+authCols+` from auth_sessions where token_hash=$1 and expires_at > now()`, tokenHash))
 	if err != nil {
-		return nil, nil, mapErr(err)
+		return nil, nil, err
 	}
 	u, err := s.GetUser(ctx, a.UserID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &a, u, nil
+	return a, u, nil
+}
+
+// ClearMFAEnroll lifts the enrollment restriction of a user's logins once they have a factor.
+func (s *Store) ClearMFAEnroll(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `update auth_sessions set mfa_enroll_required=false where user_id=$1`, userID)
+	return err
+}
+
+// SSOLogins lists the logins created by provider for subject (and IdP session sid when not empty).
+func (s *Store) SSOLogins(ctx context.Context, providerID, subject, sid string) ([]*AuthSession, error) {
+	rows, err := s.pool.Query(ctx, `select `+authCols+` from auth_sessions where provider_id=$1
+		and ($2 = '' or sso_subject=$2) and ($3 = '' or sso_session=$3) and ($2 <> '' or $3 <> '')`, providerID, subject, sid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*AuthSession
+	for rows.Next() {
+		a, err := scanAuth(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // AuthSessionValid reports whether login id still exists, is unexpired, and its user is enabled.

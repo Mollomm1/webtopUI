@@ -18,6 +18,7 @@ Durations use Go syntax: `90s`, `15m`, `6h`, `168h`.
 | `data_dir` | `WEBTOPUI_DATA_DIR` | `/data` | Generated secret key, self-signed CA and certificates, ACME state. |
 | `secret_key` | `WEBTOPUI_SECRET_KEY` | generated | At least 32 characters. Signs logins and desktop cookies and encrypts session credentials. Generated into `data_dir/secret.key` when empty; changing it signs everybody out and makes running sessions unreachable until relaunched. |
 | `trusted_proxies` | `WEBTOPUI_TRUSTED_PROXIES` | *(none)* | Comma-separated CIDRs or IPs whose `X-Forwarded-For` is honored (login rate limits, audit log). |
+| `webhook_listen` | `WEBTOPUI_WEBHOOK_LISTEN` | `:8082` | Plain-HTTP listener for the desktops' audit events (Selkies audit webhook: connects, clipboard and file transfers). Session containers reach it on their own network; each session has its own token. Never publish this port. Empty disables desktop audit events. Must not share a port with `listen` or `tls.http_listen`. |
 
 ## Routing
 
@@ -49,6 +50,7 @@ Durations use Go syntax: `90s`, `15m`, `6h`, `168h`.
 | `docker.instance_id` | `WEBTOPUI_INSTANCE_ID` | `default` | Label value separating installs that share a Docker host. Each install only reconciles and cleans up its own containers. |
 | `docker.container_prefix` | `WEBTOPUI_CONTAINER_PREFIX` | `webtopui` | Names: `<prefix>-<session>`, `<prefix>-net-<session>`, `<prefix>-profile-<user>-<workspace>`. |
 | `docker.image_check_interval` | `WEBTOPUI_IMAGE_CHECK_INTERVAL` | `6h` | How often installed images are compared with their registry digest to show *Update available*. `0` disables the checks. |
+| `docker.bind_mount_roots` | `WEBTOPUI_BIND_MOUNT_ROOTS` | *(none)* | Comma-separated host directories that volume mappings may bind-mount from, e.g. `/srv/home` for a mapping `/srv/home/{username}` → `/config/Documents`. Paths are on the Docker host. Empty allows only named Docker volumes. |
 
 ## Bootstrap, security, logging
 
@@ -89,10 +91,20 @@ security:
 
 ## Policies
 
-Per-session behaviour (clipboard, file transfer, printing, audio, microphone,
-webcam, gamepad, sudo, hardening, kiosk, session limits) is not configured
-here but in the admin console: **Settings** (system defaults), **Groups** and
-**Workspaces**. A workspace setting wins over group settings; among groups the
+Per-session behaviour is not configured here but in the admin console:
+**Settings** (system defaults), **Groups** and **Workspaces**. Policies cover:
+
+- clipboard, file transfer and printing;
+- audio, microphone, webcam and gamepad;
+- sudo, hardening and kiosk;
+- session limits, keepalive action (delete, stop or pause) and idle
+  disconnect;
+- sharing (off, view, control; links; guest links; maximum lifetime);
+- streaming (encoder, frame rate and bitrate caps, second screen);
+- watermark, internet access and `require_2fa`.
+
+The **Policies** reference in the console lists every setting with its range
+and where it may be set. A workspace setting wins over group settings; among groups the
 lowest priority number wins (ties by name); groups win over system settings.
 The resolved policy is frozen when a session launches. See
 [ADR 0007](adr/0007-policy-resolution-and-enforcement.md).
@@ -100,3 +112,20 @@ The resolved policy is frozen when a session launches. See
 GPU acceleration and Wayland are set per workspace too, in its **Graphics**
 card; the host needs the GPU drivers (see
 [install.md](install.md#gpu-acceleration-and-wayland)).
+
+## Sign-in providers, roles, API keys, branding
+
+These live in the database and are managed in the console (or the API), not
+in this file:
+
+- **Sign-in providers** (OIDC, SAML 2.0, LDAP/AD): *Admin → Sign-in providers*. See
+  [sso.md](sso.md).
+- **Roles** (permission sets bound to groups): *Admin → Roles*. See
+  [ADR 0013](adr/0013-rbac-roles-bound-to-groups.md).
+- **API keys**: *Admin → API keys*. See [api.md](api.md).
+- **Volume and file mappings** (system, group, workspace or user scope, with
+  `{username}`, `{user_id}`, `{email}`, `{workspace_id}`, `{session_id}` and
+  `{attr:NAME}` templates): *Admin → Settings → Mappings*.
+- **Branding** (product name, page title, logo, primary colour, login
+  notice): *Admin → Settings → Branding*. The PWA manifest
+  (`/manifest.webmanifest`) follows it.

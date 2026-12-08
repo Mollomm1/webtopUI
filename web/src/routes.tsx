@@ -1,135 +1,171 @@
-import { createRootRoute, createRoute, createRouter, Outlet, redirect } from '@tanstack/react-router';
-import { AdminLayout } from '@/components/AdminLayout';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  Outlet,
+  type RouteComponent,
+} from '@tanstack/react-router';
+import { AdminIndexRedirect, AdminLayout } from '@/components/AdminLayout';
 import { AppShell } from '@/components/AppShell';
 import { AuthGate } from '@/components/AuthGate';
+import { BrandingEffect } from '@/components/BrandingEffect';
 import { Toaster } from '@/components/ui/toaster';
-import { AdminSessionsPage } from '@/pages/admin/AdminSessionsPage';
-import { GroupEditPage } from '@/pages/admin/GroupEditPage';
-import { GroupsPage } from '@/pages/admin/GroupsPage';
-import { RegistryPage } from '@/pages/admin/RegistryPage';
-import { SettingsPage } from '@/pages/admin/SettingsPage';
-import { UsersPage } from '@/pages/admin/UsersPage';
-import { WorkspaceEditPage } from '@/pages/admin/WorkspaceEditPage';
-import { WorkspacesPage } from '@/pages/admin/WorkspacesPage';
+import { AccountSecurityPage } from '@/pages/account/AccountSecurityPage';
+import { ProfilesPage } from '@/pages/account/ProfilesPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { LoginRedirectPage } from '@/pages/LoginRedirectPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { SessionViewPage } from '@/pages/SessionViewPage';
+import { SharePage } from '@/pages/SharePage';
+
+/* Admin pages and the API reference load on demand, keeping the user-facing bundle small. */
+const AdminDashboardPage = lazyRouteComponent(() => import('@/pages/admin/AdminDashboardPage'), 'AdminDashboardPage');
+const AdminSessionDetailPage = lazyRouteComponent(() => import('@/pages/admin/AdminSessionDetailPage'), 'AdminSessionDetailPage');
+const AdminSessionsPage = lazyRouteComponent(() => import('@/pages/admin/AdminSessionsPage'), 'AdminSessionsPage');
+const ApiKeysPage = lazyRouteComponent(() => import('@/pages/admin/ApiKeysPage'), 'ApiKeysPage');
+const AuditPage = lazyRouteComponent(() => import('@/pages/admin/AuditPage'), 'AuditPage');
+const AuthProviderEditPage = lazyRouteComponent(() => import('@/pages/admin/AuthProviderEditPage'), 'AuthProviderEditPage');
+const AuthProvidersPage = lazyRouteComponent(() => import('@/pages/admin/AuthProvidersPage'), 'AuthProvidersPage');
+const GroupEditPage = lazyRouteComponent(() => import('@/pages/admin/GroupEditPage'), 'GroupEditPage');
+const GroupsPage = lazyRouteComponent(() => import('@/pages/admin/GroupsPage'), 'GroupsPage');
+const RegistryPage = lazyRouteComponent(() => import('@/pages/admin/RegistryPage'), 'RegistryPage');
+const RoleEditPage = lazyRouteComponent(() => import('@/pages/admin/RoleEditPage'), 'RoleEditPage');
+const RolesPage = lazyRouteComponent(() => import('@/pages/admin/RolesPage'), 'RolesPage');
+const SettingsPage = lazyRouteComponent(() => import('@/pages/admin/SettingsPage'), 'SettingsPage');
+const UsersPage = lazyRouteComponent(() => import('@/pages/admin/UsersPage'), 'UsersPage');
+const WorkspaceEditPage = lazyRouteComponent(() => import('@/pages/admin/WorkspaceEditPage'), 'WorkspaceEditPage');
+const WorkspacesPage = lazyRouteComponent(() => import('@/pages/admin/WorkspacesPage'), 'WorkspacesPage');
+const ApiDocsPage = lazyRouteComponent(() => import('@/pages/ApiDocsPage'), 'ApiDocsPage');
 
 /*
  * Code-based route tree:
  *
- *   __root            AuthGate (setup / login / forced password change)
- *   ├─ _app           AppShell (header + nav)
- *   │  ├─ /           Dashboard
- *   │  └─ /admin      AdminLayout (role guard)
- *   │     ├─ users, groups, groups/new, groups/$groupId
- *   │     ├─ workspaces, workspaces/new, workspaces/registry, workspaces/$workspaceId
- *   │     └─ sessions, settings
- *   ├─ /sessions/$id  Embedded session view (full viewport, no shell)
- *   └─ /login         Continue to ?next= once signed in
+ *   __root               Branding + toaster
+ *   ├─ /share            Share-link landing (public, outside the gate)
+ *   └─ _gate             AuthGate (setup / login / forced password change / forced 2FA enrolment)
+ *      ├─ _app           AppShell (header + nav)
+ *      │  ├─ /           Dashboard
+ *      │  ├─ /account/security, /account/profiles, /api-docs
+ *      │  └─ /admin      AdminLayout (section nav + permission guard)
+ *      │     ├─ dashboard
+ *      │     ├─ users, groups, groups/new, groups/$groupId, roles, roles/new, roles/$roleId
+ *      │     ├─ auth-providers, auth-providers/new/$kind, auth-providers/$providerId, api-keys
+ *      │     ├─ workspaces, workspaces/new, workspaces/registry, workspaces/$workspaceId
+ *      │     ├─ sessions, sessions/$sessionId, audit
+ *      │     └─ settings
+ *      ├─ /sessions/$id  Embedded session view (full viewport, no shell)
+ *      └─ /login         Continue to ?next= once signed in
  */
 
 const rootRoute = createRootRoute({
   component: () => (
     <>
-      <AuthGate>
-        <Outlet />
-      </AuthGate>
+      <BrandingEffect />
+      <Outlet />
       <Toaster />
     </>
   ),
   notFoundComponent: NotFoundPage,
 });
 
-const appRoute = createRoute({ getParentRoute: () => rootRoute, id: '_app', component: AppShell });
+const shareRoute = createRoute({ getParentRoute: () => rootRoute, path: '/share', component: SharePage });
+
+const gateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: '_gate',
+  component: () => (
+    <AuthGate>
+      <Outlet />
+    </AuthGate>
+  ),
+});
+
+const appRoute = createRoute({ getParentRoute: () => gateRoute, id: '_app', component: AppShell });
 
 const dashboardRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: DashboardPage });
+const securityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'account/security',
+  component: AccountSecurityPage,
+});
+const profilesRoute = createRoute({ getParentRoute: () => appRoute, path: 'account/profiles', component: ProfilesPage });
+const apiDocsRoute = createRoute({ getParentRoute: () => appRoute, path: 'api-docs', component: ApiDocsPage });
 
 const adminRoute = createRoute({ getParentRoute: () => appRoute, path: 'admin', component: AdminLayout });
 
-const adminIndexRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: '/',
-  beforeLoad: () => {
-    throw redirect({ to: '/admin/users', replace: true });
-  },
-});
+const admin = <P extends string>(path: P, component: RouteComponent) =>
+  createRoute({ getParentRoute: () => adminRoute, path, component });
 
-const adminUsersRoute = createRoute({ getParentRoute: () => adminRoute, path: 'users', component: UsersPage });
-const adminGroupsRoute = createRoute({ getParentRoute: () => adminRoute, path: 'groups', component: GroupsPage });
-const adminGroupNewRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'groups/new',
-  component: GroupEditPage,
-});
-const adminGroupEditRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'groups/$groupId',
-  component: GroupEditPage,
-});
-const adminWorkspacesRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'workspaces',
-  component: WorkspacesPage,
-});
-const adminWorkspaceNewRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'workspaces/new',
-  component: WorkspaceEditPage,
-});
-const adminRegistryRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'workspaces/registry',
-  component: RegistryPage,
-});
-const adminWorkspaceEditRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'workspaces/$workspaceId',
-  component: WorkspaceEditPage,
-});
-const adminSessionsRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'sessions',
-  component: AdminSessionsPage,
-});
-const adminSettingsRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: 'settings',
-  component: SettingsPage,
-});
+const adminIndexRoute = admin('/', AdminIndexRedirect);
+const adminDashboardRoute = admin('dashboard', AdminDashboardPage);
+const adminUsersRoute = admin('users', UsersPage);
+const adminGroupsRoute = admin('groups', GroupsPage);
+const adminGroupNewRoute = admin('groups/new', GroupEditPage);
+const adminGroupEditRoute = admin('groups/$groupId', GroupEditPage);
+const adminRolesRoute = admin('roles', RolesPage);
+const adminRoleNewRoute = admin('roles/new', RoleEditPage);
+const adminRoleEditRoute = admin('roles/$roleId', RoleEditPage);
+const adminProvidersRoute = admin('auth-providers', AuthProvidersPage);
+const adminProviderNewRoute = admin('auth-providers/new/$kind', AuthProviderEditPage);
+const adminProviderEditRoute = admin('auth-providers/$providerId', AuthProviderEditPage);
+const adminApiKeysRoute = admin('api-keys', ApiKeysPage);
+const adminWorkspacesRoute = admin('workspaces', WorkspacesPage);
+const adminWorkspaceNewRoute = admin('workspaces/new', WorkspaceEditPage);
+const adminRegistryRoute = admin('workspaces/registry', RegistryPage);
+const adminWorkspaceEditRoute = admin('workspaces/$workspaceId', WorkspaceEditPage);
+const adminSessionsRoute = admin('sessions', AdminSessionsPage);
+const adminSessionDetailRoute = admin('sessions/$sessionId', AdminSessionDetailPage);
+const adminAuditRoute = admin('audit', AuditPage);
+const adminSettingsRoute = admin('settings', SettingsPage);
 
 const sessionViewRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => gateRoute,
   path: '/sessions/$id',
   component: SessionViewPage,
 });
 
 const loginRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => gateRoute,
   path: '/login',
   component: LoginRedirectPage,
 });
 
 const routeTree = rootRoute.addChildren([
-  appRoute.addChildren([
-    dashboardRoute,
-    adminRoute.addChildren([
-      adminIndexRoute,
-      adminUsersRoute,
-      adminGroupsRoute,
-      adminGroupNewRoute,
-      adminGroupEditRoute,
-      adminWorkspacesRoute,
-      adminWorkspaceNewRoute,
-      adminRegistryRoute,
-      adminWorkspaceEditRoute,
-      adminSessionsRoute,
-      adminSettingsRoute,
+  shareRoute,
+  gateRoute.addChildren([
+    appRoute.addChildren([
+      dashboardRoute,
+      securityRoute,
+      profilesRoute,
+      apiDocsRoute,
+      adminRoute.addChildren([
+        adminIndexRoute,
+        adminDashboardRoute,
+        adminUsersRoute,
+        adminGroupsRoute,
+        adminGroupNewRoute,
+        adminGroupEditRoute,
+        adminRolesRoute,
+        adminRoleNewRoute,
+        adminRoleEditRoute,
+        adminProvidersRoute,
+        adminProviderNewRoute,
+        adminProviderEditRoute,
+        adminApiKeysRoute,
+        adminWorkspacesRoute,
+        adminWorkspaceNewRoute,
+        adminRegistryRoute,
+        adminWorkspaceEditRoute,
+        adminSessionsRoute,
+        adminSessionDetailRoute,
+        adminAuditRoute,
+        adminSettingsRoute,
+      ]),
     ]),
+    sessionViewRoute,
+    loginRoute,
   ]),
-  sessionViewRoute,
-  loginRoute,
 ]);
 
 export const router = createRouter({

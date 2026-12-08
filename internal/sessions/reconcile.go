@@ -43,6 +43,19 @@ func (m *Manager) Reconcile(ctx context.Context, boot bool) error {
 
 	for _, s := range live {
 		switch s.State {
+		case store.StatePaused, store.StateStopped:
+			if _, ok := running[s.ID]; !ok {
+				msg := "container disappeared"
+				m.log.Warn(s.State+" session lost its container", "session", s.ID)
+				if changed, _ := m.st.SetState(ctx, s.ID, store.StateError, &msg, s.State); changed {
+					m.invalidate(s.ID)
+					_ = m.rt.Remove(ctx, "", deref(s.NetworkID))
+				}
+				continue
+			}
+			if err := m.rt.EnsureJoined(ctx, deref(s.NetworkID)); err != nil {
+				m.log.Warn("rejoin session network", "session", s.ID, "err", err)
+			}
 		case store.StateReady:
 			if st, ok := running[s.ID]; !ok || st != "running" {
 				msg := "container stopped or disappeared"
@@ -70,8 +83,8 @@ func (m *Manager) Reconcile(ctx context.Context, boot bool) error {
 				}
 			}
 		case store.StateRequested, store.StatePulling, store.StateCreating, store.StateStarting:
-			if !boot || launching[s.ID] {
-				continue
+			if !boot || launching[s.ID] || s.ReadyAt != nil {
+				continue // a restart of a stopped session is resumed by the reaper
 			}
 			msg := "launch interrupted by a manager restart"
 			if changed, _ := m.st.SetState(ctx, s.ID, store.StateError, &msg, store.RunningStates...); changed {

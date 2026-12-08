@@ -88,6 +88,11 @@ func TestValidateRejects(t *testing.T) {
 		"bad instance id": {func(c *Config) { c.Docker.InstanceID = "Prod_1" }, "instance_id"},
 		"half bootstrap":  {func(c *Config) { c.Bootstrap.AdminUsername = "admin" }, "set together"},
 		"short passwords": {func(c *Config) { c.Security.PasswordMinLength = 6 }, "password_min_length"},
+		"bad webhook":     {func(c *Config) { c.WebhookListen = "8082" }, "webhook_listen"},
+		"webhook on http": {func(c *Config) { c.TLS.HTTPListen = ":8082" }, "same port"},
+		"webhook on main": {func(c *Config) { c.WebhookListen = ":8080" }, "same port"},
+		"bind root /":     {func(c *Config) { c.Docker.BindMountRoots = []string{"/"} }, "bind_mount_roots"},
+		"bind relative":   {func(c *Config) { c.Docker.BindMountRoots = []string{"srv"} }, "bind_mount_roots"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := Default()

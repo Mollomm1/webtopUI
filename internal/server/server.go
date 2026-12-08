@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -74,6 +75,7 @@ func New(cfg *config.Config, a *api.API, gw *gateway.Gateway, st *store.Store, s
 	})
 	s.mux.HandleFunc("GET /readyz", s.readyz)
 	s.mux.HandleFunc("GET /ca.crt", s.caCert)
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.manifest)
 	if cfg.Routing.Mode == config.RoutingPath {
 		s.mux.HandleFunc("/s/{id}/", s.pathSession)
 		s.mux.HandleFunc("/s/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -115,23 +117,39 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ready\n"))
 }
 
-// pathSession serves /s/<id>/... in path mode, authenticated by the dashboard login.
+// pathSession serves /s/<id>/... in path mode. Like a session origin, it is
+// opened through a one-time connect link that sets a desk cookie scoped to
+// the session's path (shares and shadows have no dashboard login of the
+// session's owner).
 func (s *Server) pathSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !gateway.ValidSessionID(id) {
 		http.NotFound(w, r)
 		return
 	}
-	u, login := s.api.Authenticate(r)
-	if u == nil || login == nil {
-		if strings.Contains(r.Header.Get("Accept"), "text/html") {
-			http.Redirect(w, r, "/login?next="+r.URL.EscapedPath(), http.StatusSeeOther)
-			return
-		}
-		http.Error(w, "not logged in", http.StatusUnauthorized)
-		return
+	s.gw.ServePath(w, r, id)
+}
+
+// manifest is the PWA manifest, named after the branding.
+func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
+	b := s.api.Branding(r.Context())
+	color := b.PrimaryColor
+	if color == "" {
+		color = "#0f172a"
 	}
-	s.gw.ServePath(w, r, id, u.ID, login.ID)
+	m := map[string]any{
+		"name": b.ProductName, "short_name": b.ProductName, "start_url": "/", "scope": "/", "display": "standalone",
+		"background_color": "#0f172a", "theme_color": color,
+		"icons": []map[string]string{
+			{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+			{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+			{"src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+			{"src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml"},
+		},
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	_ = json.NewEncoder(w).Encode(m)
 }
 
 func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {

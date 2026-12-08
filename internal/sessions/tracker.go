@@ -1,25 +1,45 @@
 package sessions
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
-// Tracker counts open stream connections per session and remembers HTTP
-// activity between flushes (PLAN §6.3 activity tracking).
+// Tracker counts open stream connections per session, remembers HTTP
+// activity between flushes (PLAN §6.3 activity tracking), and the time of
+// the last user input seen on a session's streams (idle disconnect, S6).
 type Tracker struct {
-	mu      sync.Mutex
-	conns   map[string]int
-	touched map[string]struct{}
+	mu        sync.Mutex
+	conns     map[string]int
+	touched   map[string]struct{}
+	lastInput map[string]time.Time
 }
 
 func NewTracker() *Tracker {
-	return &Tracker{conns: map[string]int{}, touched: map[string]struct{}{}}
+	return &Tracker{conns: map[string]int{}, touched: map[string]struct{}{}, lastInput: map[string]time.Time{}}
 }
 
-// Open records a new WebSocket connection.
+// Open records a new WebSocket connection (connecting counts as input).
 func (t *Tracker) Open(id string) {
 	t.mu.Lock()
 	t.conns[id]++
 	t.touched[id] = struct{}{}
+	t.lastInput[id] = time.Now()
 	t.mu.Unlock()
+}
+
+// Input records keyboard, pointer, touch or gamepad input on a session.
+func (t *Tracker) Input(id string) {
+	t.mu.Lock()
+	t.lastInput[id] = time.Now()
+	t.mu.Unlock()
+}
+
+// LastInput is the time of the latest input (zero when unknown).
+func (t *Tracker) LastInput(id string) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lastInput[id]
 }
 
 // Close records a closed WebSocket connection.
@@ -71,5 +91,6 @@ func (t *Tracker) Forget(id string) {
 	t.mu.Lock()
 	delete(t.conns, id)
 	delete(t.touched, id)
+	delete(t.lastInput, id)
 	t.mu.Unlock()
 }

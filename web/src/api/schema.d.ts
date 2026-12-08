@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public server info, including whether first-run setup is pending. */
+        /** Public server info, branding and sign-in providers. */
         get: operations["getInfo"];
         put?: never;
         post?: never;
@@ -42,6 +42,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/openapi.yaml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This specification (YAML). */
+        get: operations["getOpenAPIYAML"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This specification (JSON). */
+        get: operations["getOpenAPIJSON"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Product name, logo, color and login notice. */
+        get: operations["getBranding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the branding.
+         * @description Requires `settings.manage`.
+         */
+        put: operations["putBranding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -51,7 +122,37 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Sign in with a local or LDAP account.
+         * @description `provider` is the slug of an LDAP provider (from `/info.providers`);
+         *     leave it out for a local account. When the account has a second factor
+         *     the answer is 401 with `code: "mfa_required"` and an `mfa` challenge:
+         *     finish with `POST /auth/mfa`.
+         */
         post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a login with a second factor.
+         * @description `mfa_token` comes from the `mfa` challenge of `/auth/login` (or of an SSO
+         *     login). `code` is a TOTP or recovery code; `credential` is the WebAuthn
+         *     assertion from `navigator.credentials.get` with every binary field
+         *     base64url-encoded.
+         */
+        post: operations["verifyMfa"];
         delete?: never;
         options?: never;
         head?: never;
@@ -67,6 +168,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** End the dashboard login. */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -81,6 +183,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The signed-in user and their permissions. */
         get: operations["getMe"];
         put?: never;
         post?: never;
@@ -99,7 +202,283 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Change the password of a local account. */
         post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Start an OIDC or SAML login (login buttons link here).
+         * @description On failure every SSO endpoint redirects to `/login?sso_error=<message>`.
+         */
+        get: operations["ssoStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        /** OIDC redirect URI. */
+        get: operations["ssoOidcCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/acs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SAML assertion consumer service (HTTP-POST binding). */
+        post: operations["ssoSamlAcs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        /** Finish an SSO login in the dashboard (second factor, then `next`). */
+        get: operations["ssoComplete"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        /** SAML service provider metadata. */
+        get: operations["ssoSamlMetadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/slo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        /** SAML single logout (HTTP-Redirect binding). */
+        get: operations["ssoSloRedirect"];
+        put?: never;
+        /** SAML single logout (HTTP-POST binding). */
+        post: operations["ssoSloPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{slug}/backchannel-logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** OIDC back-channel logout (called by the identity provider). */
+        post: operations["ssoOidcBackchannelLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Second factors of the current user. */
+        get: operations["getAccountMfa"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/totp/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start setting up an authenticator app. */
+        post: operations["setupTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/totp/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the authenticator app with a first code. */
+        post: operations["enableTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/totp/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the authenticator app. */
+        post: operations["disableTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/webauthn/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start registering a security key or passkey. */
+        post: operations["beginWebAuthnRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/webauthn/register/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store the new security key. */
+        post: operations["finishWebAuthnRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/webauthn/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a security key. */
+        delete: operations["deleteWebAuthnCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/mfa/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate new recovery codes (the old ones stop working). */
+        post: operations["regenerateRecoveryCodes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -113,7 +492,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Workspaces the current user may launch. */
+        /** Workspaces the current user may launch (hidden workspaces are left out). */
         get: operations["listCatalog"];
         put?: never;
         post?: never;
@@ -130,11 +509,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The current user's sessions that have not ended. */
+        /**
+         * The current user's sessions that have not ended.
+         * @description With an API key, `user_id` is required and the key needs `sessions.view`.
+         */
         get: operations["listMySessions"];
         put?: never;
-        /** Launch a workspace. Returns at once; poll the session until `ready`. */
+        /**
+         * Launch a workspace. Returns at once; poll the session until `ready`.
+         * @description `user_id` and `policy_overrides` need `sessions.launch_for_user` (API
+         *     integrations); only policy keys with `launch: true` may be overridden.
+         *     With an API key, `user_id` is required.
+         */
         post: operations["createSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sessions other users shared with me (cookie login only). */
+        get: operations["listSharedSessions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -150,11 +554,93 @@ export interface paths {
             };
             cookie?: never;
         };
+        /**
+         * A session of mine, one shared with me, or any session with `sessions.view`.
+         * @description An ended session stays readable by its owner, with `state: terminated`,
+         *     `ended_at` and `end_reason`, so a client can tell why it ended; it no
+         *     longer appears in `GET /sessions`. People it was shared with get 404.
+         */
         get: operations["getSession"];
         put?: never;
         post?: never;
-        /** Destroy the session and its container. */
+        /** Destroy the session and its container (owner or `sessions.manage`). */
         delete: operations["deleteSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the container but keep it (owner or `sessions.manage`). */
+        post: operations["stopSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a stopped session again (owner or `sessions.manage`). */
+        post: operations["startSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Freeze the container's processes (owner or `sessions.manage`). */
+        post: operations["pauseSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unfreeze a paused session (owner or `sessions.manage`). */
+        post: operations["resumeSession"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -171,7 +657,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Get a one-time URL that opens the desktop (valid 60 s, single use). */
+        /**
+         * Get a one-time URL that opens the desktop (valid 60 s, single use).
+         * @description Allowed for the owner and for users the session is shared with. An API
+         *     key with `sessions.launch_for_user` gets a URL that opens the desktop
+         *     as its owner without a dashboard login.
+         */
         post: operations["connectSession"];
         delete?: never;
         options?: never;
@@ -190,9 +681,155 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reset the keepalive expiration timer. */
+        /** Reset the keepalive expiration timer (owner or `sessions.manage`). */
         post: operations["keepaliveSession"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        /** The session's event log, oldest first (owner or `sessions.view`). */
+        get: operations["listSessionEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/exec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a command in the session's container.
+         * @description Requires `sessions.exec`.
+         */
+        post: operations["execInSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        /** Shares of a session (owner or `sessions.view`). */
+        get: operations["listSessionShares"];
+        put?: never;
+        /**
+         * Share the session with a user or create a share link.
+         * @description Give `user_id` or `username` to share with a user (they find it under
+         *     "Shared with me"), or `link: true` for a link. `mode` cannot exceed the
+         *     session's `sharing` policy; links need `sharing_links`, and links
+         *     without login need `sharing_guest_links`. `expires_in` is capped by
+         *     `sharing_max_lifetime`.
+         */
+        post: operations["createSessionShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{id}/shares/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a share (its viewers are disconnected). */
+        delete: operations["revokeSessionShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shares/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a share link.
+         * @description Public; the dashboard cookie is optional. Answers 401 with
+         *     `code: "login_required"` when the link needs a login and 404 when it was
+         *     revoked, has expired or does not exist.
+         */
+        post: operations["redeemShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My persistent profiles. */
+        get: operations["listMyProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{workspace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Reset (delete) my profile of a workspace. */
+        delete: operations["deleteMyProfile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -205,7 +842,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every policy setting, with type, default, and where it may be set. */
+        /**
+         * Every policy setting, with type, default, and where it may be set.
+         * @description Requires `settings.view`, `groups.view` or `workspaces.view`.
+         */
         get: operations["listPolicyDefinitions"];
         put?: never;
         post?: never;
@@ -222,7 +862,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * System-level policy values.
+         * @description Requires `settings.view`.
+         */
         get: operations["getSystemSettings"];
+        /**
+         * Replace the system-level policy values.
+         * @description Requires `settings.manage`.
+         */
         put: operations["putSystemSettings"];
         post?: never;
         delete?: never;
@@ -238,8 +886,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * List users.
+         * @description Requires `users.view`.
+         */
         get: operations["listUsers"];
         put?: never;
+        /**
+         * Create a local user.
+         * @description Requires `users.manage`.
+         */
         post: operations["createUser"];
         delete?: never;
         options?: never;
@@ -256,13 +912,24 @@ export interface paths {
             };
             cookie?: never;
         };
+        /**
+         * Get a user.
+         * @description Requires `users.view`.
+         */
         get: operations["getUser"];
         put?: never;
         post?: never;
-        /** Delete a user. Their sessions are terminated first. */
+        /**
+         * Delete a user. Their sessions are terminated first.
+         * @description Requires `users.manage`.
+         */
         delete: operations["deleteUser"];
         options?: never;
         head?: never;
+        /**
+         * Update a user.
+         * @description Requires `users.manage`. Fields left out are unchanged.
+         */
         patch: operations["updateUser"];
         trace?: never;
     };
@@ -277,6 +944,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Set a local user's password.
+         * @description Requires `users.manage`. Local accounts only.
+         */
         post: operations["resetUserPassword"];
         delete?: never;
         options?: never;
@@ -295,8 +966,77 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Unlock a user locked out after failed logins.
+         * @description Requires `users.manage`.
+         */
         post: operations["unlockUser"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{id}/mfa/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove the user's authenticator app, security keys and recovery codes.
+         * @description Requires `users.manage`. The user's logins end.
+         */
+        post: operations["resetUserMfa"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Persistent profiles of every user, or of one with `user_id`.
+         * @description Requires `users.manage`.
+         */
+        get: operations["listProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/profiles/{user_id}/{workspace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a user's profile of a workspace.
+         * @description Requires `users.manage`.
+         */
+        delete: operations["deleteProfile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -309,8 +1049,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * List groups.
+         * @description Requires `groups.view`.
+         */
         get: operations["listGroups"];
         put?: never;
+        /**
+         * Create a group.
+         * @description Requires `groups.manage`.
+         */
         post: operations["createGroup"];
         delete?: never;
         options?: never;
@@ -327,14 +1075,225 @@ export interface paths {
             };
             cookie?: never;
         };
+        /**
+         * Get a group.
+         * @description Requires `groups.view`.
+         */
         get: operations["getGroup"];
         put?: never;
         post?: never;
+        /**
+         * Delete a group.
+         * @description Requires `groups.manage`.
+         */
         delete: operations["deleteGroup"];
         options?: never;
         head?: never;
-        /** @description Fields left out are unchanged. `settings`, `member_ids` and `workspace_ids` replace the whole value when given. */
+        /**
+         * Update a group.
+         * @description Requires `groups.manage`. Fields left out are unchanged. `settings`,
+         *     `member_ids`, `workspace_ids` and `sso_mappings` replace the whole value when given.
+         */
         patch: operations["updateGroup"];
+        trace?: never;
+    };
+    "/admin/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every permission key with its label and category.
+         * @description Requires `groups.view` or `roles.manage`.
+         */
+        get: operations["listPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List roles.
+         * @description Requires `groups.view` or `roles.manage`.
+         */
+        get: operations["listRoles"];
+        put?: never;
+        /**
+         * Create a role.
+         * @description Requires `roles.manage`.
+         */
+        post: operations["createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a role.
+         * @description Requires `groups.view` or `roles.manage`.
+         */
+        get: operations["getRole"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a role.
+         * @description Requires `roles.manage`. System roles cannot be deleted.
+         */
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a role.
+         * @description Requires `roles.manage`. Fields left out are unchanged. The permissions
+         *     of system roles cannot change (their `group_ids` can).
+         */
+        patch: operations["updateRole"];
+        trace?: never;
+    };
+    "/admin/auth-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List sign-in providers (OIDC, SAML, LDAP).
+         * @description Requires `auth.manage`.
+         */
+        get: operations["listAuthProviders"];
+        put?: never;
+        /**
+         * Add a sign-in provider.
+         * @description Requires `auth.manage`. `kind` is required on create.
+         */
+        post: operations["createAuthProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/auth-providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a sign-in provider.
+         * @description Requires `auth.manage`.
+         */
+        get: operations["getAuthProvider"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a sign-in provider.
+         * @description Requires `auth.manage`.
+         */
+        delete: operations["deleteAuthProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a sign-in provider.
+         * @description Requires `auth.manage`. Fields left out are unchanged; `config` replaces
+         *     the whole configuration when given. `secret`: leave out to keep, `null`
+         *     or `""` to clear.
+         */
+        patch: operations["updateAuthProvider"];
+        trace?: never;
+    };
+    "/admin/auth-providers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the provider's settings (discovery, metadata or LDAP bind).
+         * @description Requires `auth.manage`.
+         */
+        post: operations["testAuthProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API keys.
+         * @description Requires `api_keys.manage`.
+         */
+        get: operations["listApiKeys"];
+        put?: never;
+        /**
+         * Create an API key.
+         * @description Requires `api_keys.manage`. The key is returned once.
+         */
+        post: operations["createApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a key.
+         * @description Requires `api_keys.manage`.
+         */
+        delete: operations["revokeApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/registry": {
@@ -344,7 +1303,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Built-in workspace registry (webtop flavors and LinuxServer Selkies app images). */
+        /**
+         * Built-in workspace registry (webtop flavors and LinuxServer Selkies app images).
+         * @description Requires `workspaces.view`.
+         */
         get: operations["listRegistry"];
         put?: never;
         post?: never;
@@ -365,7 +1327,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a workspace from a registry entry and start pulling its image. */
+        /**
+         * Create a workspace from a registry entry and start pulling its image.
+         * @description Requires `workspaces.manage`.
+         */
         post: operations["installRegistryEntry"];
         delete?: never;
         options?: never;
@@ -380,9 +1345,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * List workspaces.
+         * @description Requires `workspaces.view`.
+         */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a custom-image workspace. The image is pulled in the background. */
+        /**
+         * Create a custom-image or link workspace. Images are pulled in the background.
+         * @description Requires `workspaces.manage`. Link workspaces need only `name` and `link_url`.
+         */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -399,14 +1371,24 @@ export interface paths {
             };
             cookie?: never;
         };
+        /**
+         * Get a workspace.
+         * @description Requires `workspaces.view`.
+         */
         get: operations["getWorkspace"];
         put?: never;
         post?: never;
-        /** @description Fails with 409 while sessions of this workspace are running. */
+        /**
+         * Delete a workspace.
+         * @description Requires `workspaces.manage`. Fails with 409 while sessions of this workspace are running.
+         */
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
-        /** @description Fields left out are unchanged. Changing `image` re-pulls it. */
+        /**
+         * Update a workspace.
+         * @description Requires `workspaces.manage`. Fields left out are unchanged. Changing `image` re-pulls it.
+         */
         patch: operations["updateWorkspace"];
         trace?: never;
     };
@@ -421,7 +1403,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pull the workspace's image tag again and pin the new digest (install or update). */
+        /**
+         * Pull the workspace's image tag again and pin the new digest (install or update).
+         * @description Requires `workspaces.manage`.
+         */
         post: operations["pullWorkspaceImage"];
         delete?: never;
         options?: never;
@@ -440,8 +1425,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Compare the pinned digest with the registry's current digest for the tag. */
+        /**
+         * Compare the pinned digest with the registry's current digest for the tag.
+         * @description Requires `workspaces.manage`.
+         */
         post: operations["checkWorkspaceUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/docker-networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Docker networks a workspace may join.
+         * @description Requires `workspaces.manage`.
+         */
+        get: operations["listDockerNetworks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -455,8 +1463,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every live session (all users). */
+        /**
+         * Every live session (all users).
+         * @description Requires `sessions.view`.
+         */
         get: operations["listAllSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * All sessions, including ended ones, newest first.
+         * @description Requires `sessions.view`. `q` searches user and workspace names and session ids.
+         */
+        get: operations["listSessionHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -474,10 +1505,157 @@ export interface paths {
             };
             cookie?: never;
         };
+        /**
+         * A session with its participants and event log.
+         * @description Requires `sessions.view`.
+         */
+        get: operations["getAdminSession"];
+        put?: never;
+        post?: never;
+        /**
+         * Terminate any user's session.
+         * @description Requires `sessions.manage`.
+         */
+        delete: operations["terminateSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions/{id}/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Watch (`view`) or take over (`control`) a user's session.
+         * @description Requires `sessions.shadow`. With `control` the admin gets the keyboard
+         *     and mouse and the owner is read-only until the shadow ends. The user
+         *     is notified and the shadow is audited.
+         */
+        post: operations["shadowSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions/{id}/participants/{pid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+                pid: string;
+            };
+            cookie?: never;
+        };
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["terminateSession"];
+        /**
+         * Disconnect a participant (share or shadow).
+         * @description Requires `sessions.manage`, or being the shadow's creator.
+         */
+        delete: operations["revokeSessionParticipant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Volume and file mappings, optionally of one scope.
+         * @description Requires `settings.view`.
+         */
+        get: operations["listMappings"];
+        put?: never;
+        /**
+         * Create a mapping.
+         * @description Requires `settings.manage`.
+         */
+        post: operations["createMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a mapping.
+         * @description Requires `settings.manage`.
+         */
+        delete: operations["deleteMapping"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a mapping.
+         * @description Requires `settings.manage`. Fields left out are unchanged.
+         */
+        patch: operations["updateMapping"];
+        trace?: never;
+    };
+    "/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit log, newest first.
+         * @description Requires `audit.view`. Page with `before` = the previous page's
+         *     `next_before`. Desktop events reported by Selkies have actions
+         *     `desktop.<event>` (e.g. `desktop.clipboard.send`, `desktop.file.download`).
+         */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Figures for the admin dashboard.
+         * @description Requires `dashboard.view`.
+         */
+        get: operations["getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -498,6 +1676,42 @@ export interface components {
             };
             /** @description The conflicting session (`code` = `profile_in_use`) */
             session_id?: string;
+            /** @description Set with `code` = `mfa_required` on login */
+            mfa?: components["schemas"]["MfaChallenge"];
+        };
+        /** @enum {string} */
+        MfaMethod: "totp" | "webauthn" | "recovery";
+        MfaChallenge: {
+            /** @description Pass as `mfa_token` to `/auth/mfa` */
+            token: string;
+            methods: components["schemas"]["MfaMethod"][];
+            /**
+             * @description WebAuthn assertion options (go-webauthn CredentialAssertion):
+             *     `{publicKey: {challenge, rpId, allowCredentials: [{type, id}], userVerification, timeout}}`
+             *     with binary fields base64url-encoded. Null when the user has no security key.
+             */
+            webauthn?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        Branding: {
+            /** @description Shown in the header and on the login page (default "webtopUI") */
+            product_name: string;
+            /** @description Browser tab title (default "webtopUI") */
+            page_title: string;
+            /** @description Empty, an https URL or a data:image URI */
+            logo_url: string;
+            /** @description Empty (built-in theme) or #rrggbb */
+            primary_color: string;
+            /** @description Text shown above the login form */
+            login_notice: string;
+        };
+        /** @enum {string} */
+        AuthProviderKind: "oidc" | "saml" | "ldap";
+        LoginProvider: {
+            slug: string;
+            name: string;
+            kind: components["schemas"]["AuthProviderKind"];
         };
         Info: {
             version: string;
@@ -505,6 +1719,9 @@ export interface components {
             /** @enum {string} */
             routing_mode: "subdomain" | "path";
             password_min_length?: number;
+            branding: components["schemas"]["Branding"];
+            /** @description Enabled sign-in providers */
+            providers: components["schemas"]["LoginProvider"][];
         };
         SetupRequest: {
             setup_token: string;
@@ -514,20 +1731,60 @@ export interface components {
         LoginRequest: {
             username: string;
             password: string;
+            /** @description LDAP provider slug; leave out for a local account */
+            provider?: string;
+        };
+        MfaVerifyRequest: {
+            mfa_token: string;
+            method: components["schemas"]["MfaMethod"];
+            /** @description TOTP or recovery code */
+            code?: string;
+            /**
+             * @description PublicKeyCredential from `navigator.credentials.get`, binary fields base64url-encoded:
+             *     `{id, rawId, type: "public-key", response: {clientDataJSON, authenticatorData, signature, userHandle}}`
+             */
+            credential?: {
+                [key: string]: unknown;
+            };
+        };
+        LogoutResponse: {
+            /** @description Identity provider single-logout URL to navigate to, if any */
+            redirect_url: string | null;
         };
         Me: {
             user: components["schemas"]["User"];
             csrf_token: string;
+            /** @description Permission keys the user holds (`*` = all) */
+            permissions: string[];
+            /** @description 2FA is required and the user has no second factor yet; only /auth, /account, /info and /branding work. */
+            mfa_enroll_required: boolean;
         };
+        /**
+         * @description `admin` holds every permission; other users get permissions from the roles bound to their groups.
+         * @enum {string}
+         */
+        UserRole: "admin" | "user";
         /** @enum {string} */
-        Role: "admin" | "user";
+        UserRealm: "local" | "oidc" | "saml" | "ldap";
+        UserMfaSummary: {
+            /** @description An authenticator app is set up */
+            totp: boolean;
+            /** @description Number of security keys */
+            webauthn: number;
+            /** @description Unused recovery codes */
+            recovery_codes: number;
+        };
+        /** @description Free-form user attributes, usable as {attr:NAME} in mappings and launch values */
+        Attributes: {
+            [key: string]: string;
+        };
         User: {
             /** Format: uuid */
             id: string;
             username: string;
             display_name: string;
             email: string;
-            role: components["schemas"]["Role"];
+            role: components["schemas"]["UserRole"];
             disabled: boolean;
             /** @description Locked out after failed logins */
             locked: boolean;
@@ -539,28 +1796,102 @@ export interface components {
             /** Format: date-time */
             last_login_at?: string | null;
             group_ids: string[];
+            realm: components["schemas"]["UserRealm"];
+            provider_id: string | null;
+            provider_name: string | null;
+            attributes: components["schemas"]["Attributes"];
+            mfa: components["schemas"]["UserMfaSummary"];
         };
         CreateUserRequest: {
             username: string;
             password: string;
             display_name?: string;
             email?: string;
-            role?: components["schemas"]["Role"];
+            role?: components["schemas"]["UserRole"];
             must_change_password?: boolean;
             /** @description Extra groups. Groups with `auto_add_users` are always added. */
             group_ids?: string[];
+            attributes?: components["schemas"]["Attributes"];
         };
         UpdateUserRequest: {
             display_name?: string;
             email?: string;
-            role?: components["schemas"]["Role"];
+            role?: components["schemas"]["UserRole"];
             disabled?: boolean;
             must_change_password?: boolean;
             group_ids?: string[];
+            attributes?: components["schemas"]["Attributes"];
+        };
+        MfaStatus: {
+            /** @description 2FA is required for this user by policy */
+            required: boolean;
+            totp: boolean;
+            webauthn: components["schemas"]["WebAuthnCredential"][];
+            /** @description Unused recovery codes */
+            recovery_codes: number;
+        };
+        WebAuthnCredential: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
+        };
+        TotpSetup: {
+            setup_token: string;
+            /** @description Base32 secret for manual entry */
+            secret: string;
+            otpauth_url: string;
+            /** @description QR code of otpauth_url as a data:image/png URI */
+            qr_png: string;
+        };
+        TotpEnableRequest: {
+            setup_token: string;
+            code: string;
+        };
+        MaybeRecoveryCodes: {
+            /** @description Set only when recovery codes were generated by this call (shown once) */
+            recovery_codes: string[] | null;
+        };
+        RecoveryCodes: {
+            recovery_codes: string[];
+        };
+        WebAuthnRegisterBegin: {
+            state_token: string;
+            /**
+             * @description go-webauthn CredentialCreation for `navigator.credentials.create`:
+             *     `{publicKey: {challenge, rp, user: {id, name, displayName}, pubKeyCredParams, ...}}`, binary fields base64url.
+             */
+            options: {
+                [key: string]: unknown;
+            };
+        };
+        WebAuthnRegisterFinishRequest: {
+            state_token: string;
+            /** @description Label of the key, e.g. "YubiKey" */
+            name: string;
+            /**
+             * @description Result of `navigator.credentials.create`, binary fields base64url-encoded:
+             *     `{id, rawId, type, response: {clientDataJSON, attestationObject, transports?}}`
+             */
+            credential: {
+                [key: string]: unknown;
+            };
+        };
+        WebAuthnRegisterFinish: {
+            credential: components["schemas"]["WebAuthnCredential"];
+            /** @description Set only when recovery codes were generated by this call (shown once) */
+            recovery_codes: string[] | null;
         };
         /** @description Map of policy key to value (boolean, integer or string, by the key's type). */
         PolicyValues: {
             [key: string]: boolean | number | string;
+        };
+        SsoMapping: {
+            provider_id: string;
+            /** @description OIDC groups-claim value, SAML groups-attribute value or LDAP group DN */
+            value: string;
         };
         Group: {
             /** Format: uuid */
@@ -571,13 +1902,17 @@ export interface components {
             priority: number;
             /** @description New users join this group automatically */
             auto_add_users: boolean;
-            /** @description The built-in "All Users" group */
+            /** @description The built-in "All Users" group, which cannot be deleted */
             is_system: boolean;
             settings: components["schemas"]["PolicyValues"];
             member_ids: string[];
             workspace_ids: string[];
             /** Format: date-time */
             created_at: string;
+            /** @description Roles bound to this group (change them on the role) */
+            readonly role_ids: string[];
+            /** @description SSO users with one of these values join the group at login */
+            sso_mappings: components["schemas"]["SsoMapping"][];
         };
         GroupInput: {
             name?: string;
@@ -587,6 +1922,7 @@ export interface components {
             settings?: components["schemas"]["PolicyValues"];
             member_ids?: string[];
             workspace_ids?: string[];
+            sso_mappings?: components["schemas"]["SsoMapping"][];
         };
         PolicyDefinition: {
             key: string;
@@ -594,7 +1930,7 @@ export interface components {
             type: "bool" | "int" | "enum";
             label: string;
             description: string;
-            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop */
+            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security */
             category: string;
             /** @description Display unit for int values, e.g. "seconds" */
             unit?: string;
@@ -603,10 +1939,180 @@ export interface components {
             options?: string[];
             min?: number;
             max?: number;
+            /** @description When set, 0 is allowed besides min..max and means this (e.g. "No cap") */
+            zero_label?: string;
             scopes: ("system" | "group" | "workspace")[];
+            /** @description May be overridden per launch through `CreateSessionRequest.policy_overrides` */
+            launch: boolean;
         };
         SystemSettings: {
             values: components["schemas"]["PolicyValues"];
+        };
+        Permission: {
+            key: string;
+            label: string;
+            description: string;
+            category: string;
+        };
+        Role: {
+            id: string;
+            name: string;
+            description: string;
+            permissions: string[];
+            /** @description Built-in role; its permissions cannot change and it cannot be deleted */
+            is_system: boolean;
+            /** @description Groups whose members get this role */
+            group_ids: string[];
+            /** Format: date-time */
+            created_at: string;
+        };
+        RoleInput: {
+            name?: string;
+            description?: string;
+            permissions?: string[];
+            group_ids?: string[];
+        };
+        /** @description URLs to configure at the identity provider */
+        AuthProviderEndpoints: {
+            login_url?: string;
+            callback_url?: string;
+            acs_url?: string;
+            metadata_url?: string;
+            slo_url?: string;
+            backchannel_logout_url?: string;
+        };
+        AuthProvider: {
+            id: string;
+            kind: components["schemas"]["AuthProviderKind"];
+            name: string;
+            /** @description Used in the SSO URLs and as the LDAP `provider` at login */
+            slug: string;
+            enabled: boolean;
+            /** @description Create unknown users at their first login */
+            auto_create_users: boolean;
+            /** @description OidcConfig, SamlConfig or LdapConfig, by `kind` */
+            config: {
+                [key: string]: unknown;
+            };
+            /** @description A client secret / bind password is stored (never returned) */
+            has_secret: boolean;
+            endpoints: components["schemas"]["AuthProviderEndpoints"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AuthProviderInput: {
+            kind?: components["schemas"]["AuthProviderKind"];
+            name?: string;
+            slug?: string;
+            enabled?: boolean;
+            auto_create_users?: boolean;
+            /** @description OidcConfig, SamlConfig or LdapConfig, by `kind` */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** @description OIDC client secret or LDAP bind password. Leave out to keep the stored one. */
+            secret?: string | null;
+        };
+        OidcConfig: {
+            issuer?: string;
+            client_id?: string;
+            /**
+             * @default [
+             *       "openid",
+             *       "profile",
+             *       "email"
+             *     ]
+             */
+            scopes: string[];
+            /** @default preferred_username */
+            username_claim: string;
+            /** @default email */
+            email_claim: string;
+            /** @default name */
+            name_claim: string;
+            /** @default groups */
+            groups_claim: string;
+            /** @description User attribute name → claim */
+            attribute_claims?: {
+                [key: string]: string;
+            };
+            /** @default true */
+            single_logout: boolean;
+        };
+        SamlConfig: {
+            idp_metadata_url?: string;
+            idp_metadata_xml?: string;
+            /** @description Empty: the NameID */
+            username_attribute?: string;
+            email_attribute?: string;
+            name_attribute?: string;
+            groups_attribute?: string;
+            /** @description User attribute name → SAML attribute */
+            attribute_map?: {
+                [key: string]: string;
+            };
+            sign_requests?: boolean;
+            single_logout?: boolean;
+            /** @description Generated SP certificate (PEM) */
+            readonly sp_certificate?: string;
+        };
+        LdapConfig: {
+            /** @description ldap://host:389 or ldaps://host:636 */
+            url?: string;
+            start_tls?: boolean;
+            insecure_skip_verify?: boolean;
+            bind_dn?: string;
+            base_dn?: string;
+            /** @default (&(objectClass=person)(uid={username})) */
+            user_filter: string;
+            /** @default uid */
+            username_attribute: string;
+            /** @default mail */
+            email_attribute: string;
+            /** @default cn */
+            name_attribute: string;
+            /** @default memberOf */
+            group_attribute: string;
+            /** @description User attribute name → LDAP attribute */
+            attribute_map?: {
+                [key: string]: string;
+            };
+        };
+        ProviderTestResult: {
+            ok: boolean;
+            message: string;
+        };
+        ApiKey: {
+            id: string;
+            name: string;
+            /** @description Start of the key (wtui_<id>), to recognise it */
+            prefix: string;
+            role_id: string;
+            role_name: string;
+            created_by_id: string | null;
+            created_by_name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** Format: date-time */
+            last_used_at: string | null;
+            last_used_ip: string;
+            /** Format: date-time */
+            revoked_at: string | null;
+        };
+        CreateApiKeyRequest: {
+            name: string;
+            role_id: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+        };
+        ApiKeyCreated: {
+            api_key: components["schemas"]["ApiKey"];
+            /** @description The full key (wtui_<id>_<secret>), shown once */
+            key: string;
         };
         /**
          * @description webtop = full desktop image; app = single-app LinuxServer Selkies image; custom = any other image
@@ -630,11 +2136,91 @@ export interface components {
          * @enum {string}
          */
         GPUKind: "none" | "dri" | "nvidia";
+        /**
+         * @description container = a Selkies desktop; link = a catalog tile that opens `link_url`
+         * @enum {string}
+         */
+        WorkspaceKind: "container" | "link";
+        /** @enum {string} */
+        BannerLevel: "info" | "warning" | "critical";
+        Banner: {
+            /** @description Empty: no banner */
+            text: string;
+            level: components["schemas"]["BannerLevel"];
+        };
+        /**
+         * @description off = no persistent profile; enforced = /config always kept in a per-user volume;
+         *     opt_in = the user chooses at launch. With a profile, a user can run one session of the workspace at a time.
+         * @enum {string}
+         */
+        ProfileMode: "off" | "enforced" | "opt_in";
+        /**
+         * @description all = sessions join every network in `networks`; user = the user picks one at launch
+         * @enum {string}
+         */
+        NetworkChoice: "all" | "user";
+        ExecHook: {
+            /** @description Shell command (run with sh -c) */
+            command: string;
+            /** @enum {string} */
+            user: "root" | "user";
+            /** @default 60 */
+            timeout_seconds: number;
+        };
+        /** @description Commands run in the container at session events */
+        ExecHooks: {
+            /** @description Once, after the container first starts */
+            first_launch?: components["schemas"]["ExecHook"] | null;
+            /** @description When a user is assigned to the session (each connect) */
+            assign?: components["schemas"]["ExecHook"] | null;
+            /** @description When the session becomes ready and after it resumes */
+            go?: components["schemas"]["ExecHook"] | null;
+        };
+        /** @enum {string} */
+        LaunchFieldType: "text" | "select" | "checkbox";
+        LaunchField: {
+            key: string;
+            label: string;
+            description: string;
+            type: components["schemas"]["LaunchFieldType"];
+            /** @description Choices of a select field */
+            options: string[];
+            required: boolean;
+            /** @description Default value ("true"/"false" for a checkbox) */
+            default: string;
+            /** @description Environment variable that receives the value (empty: none) */
+            env: string;
+            /** @description 0 = no limit */
+            max_length: number;
+        };
+        /** @description Extra Docker run options for session containers */
+        RunOverride: {
+            env?: {
+                [key: string]: string;
+            };
+            hostname?: string;
+            dns?: string[];
+            dns_search?: string[];
+            /** @description host:ip entries */
+            extra_hosts?: string[];
+            /** @description Mount path → tmpfs options (e.g. size=64m) */
+            tmpfs?: {
+                [key: string]: string;
+            };
+        };
+        DockerNetwork: {
+            name: string;
+            driver: string;
+            internal: boolean;
+        };
         Workspace: {
             /** Format: uuid */
             id: string;
+            kind: components["schemas"]["WorkspaceKind"];
             name: string;
             description: string;
+            /** @description URL a link workspace opens (empty for containers) */
+            link_url: string;
             /** @description Image reference with tag, e.g. lscr.io/linuxserver/webtop:ubuntu-xfce */
             image: string;
             /** @description Pinned digest (sha256:...) that sessions launch */
@@ -657,14 +2243,23 @@ export interface components {
             shm_mb: number;
             /** @description 0 = unlimited */
             pids_limit: number;
-            /** @description Keep /config in a per-user volume across sessions. A user can then run one session of this workspace at a time. */
-            persistent_profile: boolean;
+            profile_mode: components["schemas"]["ProfileMode"];
             gpu: components["schemas"]["GPUKind"];
             /** @description Which GPU. dri: a render node on the Docker host, e.g. /dev/dri/renderD129 (empty: /dev/dri/renderD128). nvidia: GPU indexes or UUIDs separated by commas, e.g. 0,1 (empty: all GPUs). Always empty for none. */
             gpu_device: string;
             /** @description Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack */
             force_wayland: boolean;
             enabled: boolean;
+            /** @description Left out of the catalog (still launchable through the API) */
+            hidden: boolean;
+            banner: components["schemas"]["Banner"];
+            exec_hooks: components["schemas"]["ExecHooks"];
+            /** @description Fields the user fills in before launch */
+            launch_form: components["schemas"]["LaunchField"][];
+            run_override: components["schemas"]["RunOverride"];
+            /** @description Docker networks sessions join (empty = the default session network) */
+            networks: string[];
+            network_choice: components["schemas"]["NetworkChoice"];
             settings: components["schemas"]["PolicyValues"];
             group_ids: string[];
             compat_warnings: components["schemas"]["CompatWarning"][];
@@ -674,8 +2269,10 @@ export interface components {
             updated_at: string;
         };
         WorkspaceInput: {
+            kind?: components["schemas"]["WorkspaceKind"];
             name?: string;
             description?: string;
+            link_url?: string;
             image?: string;
             family?: components["schemas"]["ImageFamily"];
             categories?: string[];
@@ -684,12 +2281,19 @@ export interface components {
             memory_mb?: number;
             shm_mb?: number;
             pids_limit?: number;
-            persistent_profile?: boolean;
+            profile_mode?: components["schemas"]["ProfileMode"];
             gpu?: components["schemas"]["GPUKind"];
             /** @description Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default */
             gpu_device?: string;
             force_wayland?: boolean;
             enabled?: boolean;
+            hidden?: boolean;
+            banner?: components["schemas"]["Banner"];
+            exec_hooks?: components["schemas"]["ExecHooks"];
+            launch_form?: components["schemas"]["LaunchField"][];
+            run_override?: components["schemas"]["RunOverride"];
+            networks?: string[];
+            network_choice?: components["schemas"]["NetworkChoice"];
             settings?: components["schemas"]["PolicyValues"];
             group_ids?: string[];
         };
@@ -708,16 +2312,34 @@ export interface components {
         CatalogItem: {
             /** Format: uuid */
             id: string;
+            kind: components["schemas"]["WorkspaceKind"];
             name: string;
             description: string;
+            /** @description Link workspaces: open this URL in a new tab */
+            link_url: string;
             categories: string[];
             thumbnail_url: string;
             family: components["schemas"]["ImageFamily"];
             /** @description False while the image is not pulled yet */
             available: boolean;
+            banner: components["schemas"]["Banner"];
+            launch_form: components["schemas"]["LaunchField"][];
+            network_choice: components["schemas"]["NetworkChoice"];
+            /** @description Networks to choose from (only filled when `network_choice` = `user`) */
+            networks: string[];
+            profile_mode: components["schemas"]["ProfileMode"];
+            /** @description The user already has a persistent profile of this workspace */
+            profile_exists: boolean;
         };
         /** @enum {string} */
-        SessionState: "requested" | "pulling" | "creating" | "starting" | "ready" | "terminating" | "terminated" | "error";
+        SessionState: "requested" | "pulling" | "creating" | "starting" | "ready" | "stopping" | "stopped" | "paused" | "terminating" | "terminated" | "error";
+        /**
+         * @description How the caller may use the session: its owner, a participant with keyboard/mouse (controller) or watch-only (viewer), or an administrator who reached it through a permission (admin; for example an API key listing another user's sessions)
+         * @enum {string}
+         */
+        SessionAccess: "owner" | "controller" | "viewer" | "admin";
+        /** @enum {string} */
+        SharingMode: "off" | "view" | "control";
         Session: {
             id: string;
             /** Format: uuid */
@@ -735,6 +2357,14 @@ export interface components {
             ready_at?: string | null;
             /** Format: date-time */
             last_activity_at?: string | null;
+            /** Format: date-time */
+            paused_at: string | null;
+            /** Format: date-time */
+            stopped_at: string | null;
+            /** Format: date-time */
+            ended_at: string | null;
+            /** @description Why the session ended, e.g. user, admin, expired, idle */
+            end_reason: string | null;
             /**
              * Format: date-time
              * @description When the session will be deleted (session time limit or keepalive expiration, whichever comes first)
@@ -746,6 +2376,27 @@ export interface components {
             language?: string;
             /** @description TZ passed to the session (empty: image default) */
             timezone?: string;
+            access: components["schemas"]["SessionAccess"];
+            /** @description The share that grants a participant access */
+            share_id: string | null;
+            sharing: components["schemas"]["SharingMode"];
+            /** @description Share links are allowed */
+            sharing_links: boolean;
+            /** @description Share links without login are allowed */
+            sharing_guest_links: boolean;
+            /** @description The caller may share this session */
+            can_share: boolean;
+            shares_active: number;
+            banner: components["schemas"]["Banner"] | null;
+            /** @description The session mounts the user's persistent profile */
+            persistent_profile: boolean;
+            /** @description Network chosen at launch */
+            network: string | null;
+            /** @description Seconds without input before viewers are disconnected (0 = off) */
+            idle_disconnect: number;
+            launch_values: {
+                [key: string]: string;
+            };
             /** @description Resolved policy frozen at launch */
             policy?: components["schemas"]["PolicyValues"];
         };
@@ -756,10 +2407,225 @@ export interface components {
             language?: string;
             /** @description IANA time zone, e.g. Europe/Paris (passed as TZ) */
             timezone?: string;
+            /** @description Values of the workspace's launch form, by field key */
+            launch_values?: {
+                [key: string]: string;
+            };
+            /** @description Network to join (workspaces with network_choice = user) */
+            network?: string;
+            /** @description Use the persistent profile (opt_in workspaces) */
+            persistent_profile?: boolean;
+            /**
+             * Format: uuid
+             * @description Launch for this user (needs sessions.launch_for_user; required with an API key)
+             */
+            user_id?: string;
+            /** @description Per-launch policy values (keys with `launch` = true; needs sessions.launch_for_user) */
+            policy_overrides?: components["schemas"]["PolicyValues"];
         };
         ConnectResponse: {
             /** @description Open in a new tab or an iframe */
             url: string;
+        };
+        SessionEvent: {
+            id: number;
+            /** Format: date-time */
+            ts: string;
+            /** @description e.g. created, ready, connected, paused, shared, shadow.start */
+            type: string;
+            actor_name: string;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        ExecRequest: {
+            command: string;
+            /**
+             * @description Default: user
+             * @enum {string}
+             */
+            user?: "root" | "user";
+            /** @description Default: 60 */
+            timeout_seconds?: number;
+        };
+        ExecResult: {
+            exit_code: number;
+            /** @description Combined stdout and stderr (truncated) */
+            output: string;
+        };
+        /** @enum {string} */
+        ShareKind: "user" | "link" | "shadow";
+        /** @enum {string} */
+        ShareMode: "view" | "control";
+        Share: {
+            id: string;
+            session_id: string;
+            kind: components["schemas"]["ShareKind"];
+            mode: components["schemas"]["ShareMode"];
+            user_id: string | null;
+            username: string | null;
+            label: string;
+            require_login: boolean;
+            created_by_name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** Format: date-time */
+            last_used_at: string | null;
+            /** @description Not revoked and not expired */
+            active: boolean;
+        };
+        CreateShareRequest: {
+            mode: components["schemas"]["ShareMode"];
+            /** Format: uuid */
+            user_id?: string;
+            username?: string;
+            /** @description Create a share link instead of sharing with a user */
+            link?: boolean;
+            /** @description Link users must sign in (default true) */
+            require_login?: boolean;
+            /** @description Lifetime in seconds (capped by sharing_max_lifetime) */
+            expires_in?: number;
+            label?: string;
+        };
+        ShareCreated: {
+            share: components["schemas"]["Share"];
+            /** @description Link to send (`<origin>/share#<token>`), link shares only; shown once */
+            url: string | null;
+        };
+        ShareRedeemed: {
+            /** @description One-time URL of the desktop */
+            url: string;
+            session_id: string;
+            workspace_name: string;
+            owner: string;
+            mode: components["schemas"]["ShareMode"];
+        };
+        SessionHistoryPage: {
+            items: components["schemas"]["Session"][];
+            total: number;
+        };
+        AdminSessionDetail: {
+            session: components["schemas"]["Session"];
+            participants: components["schemas"]["Share"][];
+            events: components["schemas"]["SessionEvent"][];
+        };
+        ShadowRequest: {
+            mode: components["schemas"]["ShareMode"];
+            /** @description Shown to the user and stored in the audit log */
+            reason?: string;
+        };
+        ShadowStarted: {
+            url: string;
+            participant: components["schemas"]["Share"];
+        };
+        Profile: {
+            workspace_id: string;
+            workspace_name: string;
+            user_id: string;
+            username: string;
+            /** @description Docker volume name */
+            volume: string;
+            /** Format: date-time */
+            created_at: string | null;
+            /** @description A session currently mounts it */
+            in_use: boolean;
+        };
+        /** @enum {string} */
+        MappingScope: "system" | "group" | "workspace" | "user";
+        /** @enum {string} */
+        MappingKind: "volume" | "file";
+        MappingVolume: {
+            /** @enum {string} */
+            source_type: "volume" | "bind";
+            /** @description Volume name or host path; templates allowed */
+            source: string;
+            /** @description Path in the container; templates allowed */
+            target: string;
+            read_only: boolean;
+        };
+        MappingFile: {
+            /** @description Path in the container; templates allowed */
+            target: string;
+            /** @description Templates allowed */
+            content: string;
+            /** @description Octal permissions, e.g. "0644" */
+            mode: string;
+            /** @enum {string} */
+            owner: "root" | "user";
+        };
+        /**
+         * @description A volume or file added to sessions in the scope. Templates in source,
+         *     target and content: `{username} {user_id} {email} {workspace_id}
+         *     {session_id} {attr:NAME}`.
+         */
+        Mapping: {
+            id: string;
+            scope: components["schemas"]["MappingScope"];
+            /** @description Group, workspace or user id (null for system) */
+            scope_id: string | null;
+            kind: components["schemas"]["MappingKind"];
+            name: string;
+            enabled: boolean;
+            volume: components["schemas"]["MappingVolume"] | null;
+            file: components["schemas"]["MappingFile"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MappingInput: {
+            scope?: components["schemas"]["MappingScope"];
+            scope_id?: string | null;
+            kind?: components["schemas"]["MappingKind"];
+            name?: string;
+            enabled?: boolean;
+            volume?: components["schemas"]["MappingVolume"] | null;
+            file?: components["schemas"]["MappingFile"] | null;
+        };
+        AuditEntry: {
+            id: number;
+            /** Format: date-time */
+            ts: string;
+            actor_id: string | null;
+            actor_name: string;
+            /** @description e.g. user.create, session.shadow, desktop.clipboard.send */
+            action: string;
+            target: string;
+            ip: string;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEntry"][];
+            /** @description Pass as `before` for the next page; null on the last page */
+            next_before: number | null;
+        };
+        LaunchesPerDay: {
+            /**
+             * Format: date
+             * @description YYYY-MM-DD
+             */
+            date: string;
+            launches: number;
+        };
+        TopWorkspace: {
+            workspace_id: string | null;
+            workspace_name: string;
+            launches: number;
+        };
+        Stats: {
+            sessions_running: number;
+            sessions_paused: number;
+            sessions_stopped: number;
+            users_total: number;
+            users_active_today: number;
+            launches_per_day: components["schemas"]["LaunchesPerDay"][];
+            top_workspaces: components["schemas"]["TopWorkspace"][];
         };
     };
     responses: {
@@ -772,10 +2638,20 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Redirect */
+        Redirect: {
+            headers: {
+                Location?: string;
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
     };
     parameters: {
         ID: string;
+        ResourceID: string;
         SessionID: string;
+        ProviderSlug: string;
     };
     requestBodies: never;
     headers: never;
@@ -830,6 +2706,94 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    getOpenAPIYAML: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/yaml": string;
+                };
+            };
+        };
+    };
+    getOpenAPIJSON: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    getBranding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Branding"];
+                };
+            };
+        };
+    };
+    putBranding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Branding"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Branding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -852,7 +2816,15 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            401: components["responses"]["Error"];
+            /** @description Wrong credentials, or a second factor is needed (`code` = `mfa_required`, with `mfa`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Account locked after too many failed attempts */
             423: {
                 headers: {
@@ -862,6 +2834,32 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    verifyMfa: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Logged in; sets the session cookie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
         };
     };
     logout: {
@@ -874,11 +2872,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Logged out */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LogoutResponse"];
+                };
             };
         };
     };
@@ -930,6 +2930,351 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    ssoStart: {
+        parameters: {
+            query?: {
+                /** @description Same-site path to continue to after the login (default `/`). */
+                next?: string;
+            };
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoOidcCallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoSamlAcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    SAMLResponse?: string;
+                    RelayState?: string;
+                };
+            };
+        };
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoSamlMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SP metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/samlmetadata+xml": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    ssoSloRedirect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoSloPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["Redirect"];
+        };
+    };
+    ssoOidcBackchannelLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    logout_token?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Logins of the subject ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getAccountMfa: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaStatus"];
+                };
+            };
+        };
+    };
+    setupTotp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Secret and QR code; confirm with `/account/mfa/totp/enable` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpSetup"];
+                };
+            };
+            409: components["responses"]["Error"];
+        };
+    };
+    enableTotp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpEnableRequest"];
+            };
+        };
+        responses: {
+            /** @description Enabled. `recovery_codes` is set only when codes were generated now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaybeRecoveryCodes"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    disableTotp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A current TOTP code */
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            /** @description It is the last factor and 2FA is required (`code` = `mfa_required`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    beginWebAuthnRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Options for `navigator.credentials.create` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegisterBegin"];
+                };
+            };
+        };
+    };
+    finishWebAuthnRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnRegisterFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Registered. `recovery_codes` is set only when codes were generated now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegisterFinish"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteWebAuthnCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            /** @description It is the last factor and 2FA is required (`code` = `mfa_required`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    regenerateRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new codes, shown once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            409: components["responses"]["Error"];
+        };
+    };
     listCatalog: {
         parameters: {
             query?: never;
@@ -952,7 +3297,9 @@ export interface operations {
     };
     listMySessions: {
         parameters: {
-            query?: never;
+            query?: {
+                user_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -968,6 +3315,8 @@ export interface operations {
                     "application/json": components["schemas"]["Session"][];
                 };
             };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     createSession: {
@@ -993,6 +3342,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             /**
              * @description Session limit reached (`code` = `max_sessions`), workspace image not installed
@@ -1006,6 +3356,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSharedSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"][];
                 };
             };
         };
@@ -1056,6 +3426,102 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    stopSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopping */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    startSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Starting */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    pauseSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    resumeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Running again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     connectSession: {
         parameters: {
             query?: never;
@@ -1101,6 +3567,212 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    listSessionEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionEvent"][];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    execInSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecRequest"];
+            };
+        };
+        responses: {
+            /** @description Finished */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listSessionShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"][];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    createSessionShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. `url` is the link to send (link shares only), shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeSessionShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    redeemShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The part of the link after `#` */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description One-time URL of the desktop */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareRedeemed"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listMyProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"][];
+                };
+            };
+        };
+    };
+    deleteMyProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            /** @description A session uses the profile (`code` = `profile_in_use`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listPolicyDefinitions: {
@@ -1340,6 +4012,74 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    resetUserMfa: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listProfiles: {
+        parameters: {
+            query?: {
+                user_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"][];
+                };
+            };
+        };
+    };
+    deleteProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     listGroups: {
         parameters: {
             query?: never;
@@ -1456,6 +4196,352 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Permission"][];
+                };
+            };
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"][];
+                };
+            };
+        };
+    };
+    createRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listAuthProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProvider"][];
+                };
+            };
+        };
+    };
+    createAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthProviderInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProvider"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthProviderInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    testAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Result of the check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTestResult"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+        };
+    };
+    createApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    revokeApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["Error"];
         };
     };
@@ -1675,6 +4761,26 @@ export interface operations {
             502: components["responses"]["Error"];
         };
     };
+    listDockerNetworks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DockerNetwork"][];
+                };
+            };
+        };
+    };
     listAllSessions: {
         parameters: {
             query?: never;
@@ -1693,6 +4799,55 @@ export interface operations {
                     "application/json": components["schemas"]["Session"][];
                 };
             };
+        };
+    };
+    listSessionHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                user_id?: string;
+                workspace_id?: string;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHistoryPage"];
+                };
+            };
+        };
+    };
+    getAdminSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionDetail"];
+                };
+            };
+            404: components["responses"]["Error"];
         };
     };
     terminateSession: {
@@ -1716,6 +4871,205 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    shadowSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShadowRequest"];
+            };
+        };
+        responses: {
+            /** @description One-time URL of the desktop */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowStarted"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    revokeSessionParticipant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+                pid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listMappings: {
+        parameters: {
+            query?: {
+                scope?: components["schemas"]["MappingScope"];
+                scope_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mapping"][];
+                };
+            };
+        };
+    };
+    createMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MappingInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MappingInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listAudit: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Only entries with a smaller id */
+                before?: number;
+                /** @description Action prefix, e.g. `session.` or `desktop.` */
+                action?: string;
+                /** @description Actor name */
+                actor?: string;
+                /** @description Text contained in the target */
+                target?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+        };
+    };
+    getStats: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stats"];
+                };
+            };
         };
     };
 }

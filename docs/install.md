@@ -47,6 +47,18 @@ Then, as the administrator:
    tab* opens it on its own page. Sessions keep running when the tab closes and
    can be resumed from any device until they expire.
 
+Next steps for a team:
+
+- Sign people in with your directory: **Admin → Sign-in providers** (OIDC,
+  SAML 2.0 or LDAP/AD; see [sso.md](sso.md)), and map its groups on
+  **Groups**.
+- Require a second factor with the `require_2fa` policy on a group or in
+  **Settings**.
+- Allow sharing (`sharing`, `sharing_links`) on the groups that need it. It
+  is off by default.
+- Delegate administration with **Roles**, and connect other tools with
+  **API keys** ([api.md](api.md)).
+
 ## Routing modes
 
 ### Subdomain routing (default, recommended)
@@ -152,20 +164,31 @@ server {
   `sudo scripts/check-exposure.sh` with two sessions running to verify this on
   your host.
 - **Users never see container credentials**: each session gets a random
-  password, and the gateway adds it to every proxied request.
+  password, and the gateway adds it to every proxied request. Each browser
+  allowed into a session gets its own Selkies token: the owner, each share,
+  each admin shadow. Revoking one cuts that browser off at once (secure
+  mode, [ADR 0014](adr/0014-sharing-through-selkies-secure-mode.md)).
 - **Defaults are locked down**: sudo off, `no-new-privileges`, no Docker inside
-  sessions, microphone and webcam off, sharing and collaboration features of
-  Selkies disabled. Administrators open features per workspace or group.
-- **Egress is not filtered yet**: sessions can reach the internet and your LAN
-  like any container. Egress controls are planned for v0.4.
+  sessions, microphone and webcam off, sharing off, and Selkies' own sharing
+  links and collaboration disabled. Administrators open features per
+  workspace or group.
+- **Egress is all or nothing for now**: by default sessions can reach the
+  internet and your LAN like any container. The `internet_access` policy
+  turned off puts a session on an internal Docker network with no route out
+  at all (only the Docker networks its workspace joins). Finer egress
+  controls are planned for v0.4.
+- **The desktop-events listener** (`:8082` inside the manager) is reachable
+  only from session networks and checks a per-session token. Do not publish
+  it.
 - **GPUs are opt-in per workspace**: only render nodes (Intel/AMD) or the
   NVIDIA devices the toolkit provides are passed in, never card nodes. See
   [GPU acceleration](#gpu-acceleration-and-wayland).
 
 ## Persistent profiles
 
-Workspaces with *Persistent profile* on keep `/config` (the desktop user's
-home) in a Docker volume per user and workspace,
+Workspaces with a profile mode of *Enforced* (or *Opt-in*, when the user
+ticks it at launch) keep `/config` (the desktop user's home) in a Docker
+volume per user and workspace,
 `webtopui-profile-<user>-<workspace>`. It survives session deletion and is
 mounted again on the next launch.
 
@@ -174,8 +197,9 @@ home directory break each other: the display login, the sound server and
 browser profiles all keep state there. So with a persistent profile, each
 user can run **one session of that workspace at a time**. Launching it again
 offers to resume the running session, and a new one can start once the old
-one has shut down. Turning the option off does not delete the
-volumes; remove them with `docker volume rm` when no longer needed.
+one has shut down. Turning the option off does not delete the volumes.
+Users can reset their own profile in **Account → Profiles**, and admins can
+reset anyone's (`users.manage`).
 
 ## GPU acceleration and Wayland
 

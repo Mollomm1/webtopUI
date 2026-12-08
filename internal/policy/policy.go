@@ -38,7 +38,12 @@ type Def struct {
 	Options     []string `json:"options,omitempty"`
 	Min         *int     `json:"min,omitempty"`
 	Max         *int     `json:"max,omitempty"`
-	Scopes      []Scope  `json:"scopes"`
+	// ZeroLabel, when set, allows 0 besides Min..Max and names it ("No cap").
+	ZeroLabel string  `json:"zero_label,omitempty"`
+	Scopes    []Scope `json:"scopes"`
+	// Launch marks keys an API integration may override per launch
+	// (the last resolution layer, PLAN §6.4).
+	Launch bool `json:"launch"`
 }
 
 // Policy keys.
@@ -61,6 +66,35 @@ const (
 	HardenDesktop       = "harden_desktop"
 	Kiosk               = "kiosk"
 	AppInstall          = "app_install"
+
+	KeepaliveAction   = "keepalive_expiration_action"
+	IdleDisconnect    = "idle_disconnect"
+	Sharing           = "sharing"
+	SharingLinks      = "sharing_links"
+	SharingGuestLinks = "sharing_guest_links"
+	SharingMaxLife    = "sharing_max_lifetime"
+	Require2FA        = "require_2fa"
+	StreamingEncoder  = "streaming_encoder"
+	MaxFramerate      = "max_framerate"
+	MaxVideoBitrate   = "max_video_bitrate"
+	MultiMonitor      = "multi_monitor"
+	Watermark         = "watermark"
+	WatermarkLocation = "watermark_location"
+	InternetAccess    = "internet_access"
+)
+
+// Keepalive expiration actions.
+const (
+	ActionDelete = "delete"
+	ActionStop   = "stop"
+	ActionPause  = "pause"
+)
+
+// Sharing levels.
+const (
+	SharingOff     = "off"
+	SharingView    = "view"
+	SharingControl = "control"
 )
 
 const (
@@ -68,6 +102,11 @@ const (
 	catClipboard = "Clipboard & files"
 	catDevices   = "Devices"
 	catDesktop   = "Desktop"
+	catSharing   = "Sharing"
+	catStreaming = "Streaming"
+	catWatermark = "Watermark"
+	catNetwork   = "Network"
+	catSecurity  = "Security"
 )
 
 func ip(i int) *int { return &i }
@@ -83,11 +122,21 @@ var Defs = []Def{
 	{Key: SessionTimeLimit, Type: Int, Category: catSessions, Default: 0, Min: ip(0), Max: ip(30 * 86400), Unit: "seconds",
 		Label:       "Session time limit",
 		Description: "Delete a session this long after it was created, whether or not it is in use. 0 = no limit.",
-		Scopes:      all},
+		Scopes:      all, Launch: true},
 	{Key: KeepaliveExpiration, Type: Int, Category: catSessions, Default: 3600, Min: ip(60), Max: ip(30 * 86400), Unit: "seconds",
 		Label:       "Keepalive expiration",
-		Description: "Delete a session after no browser has been connected to it for this long.",
-		Scopes:      all},
+		Description: "Apply the keepalive action (delete, stop or pause) after no browser has been connected to a session for this long.",
+		Scopes:      all, Launch: true},
+	{Key: KeepaliveAction, Type: Enum, Category: catSessions, Default: ActionDelete,
+		Options:     []string{ActionDelete, ActionStop, ActionPause},
+		Label:       "Keepalive action",
+		Description: "What happens when keepalive expires: delete the session, stop its container (files kept, start again later), or pause it (memory kept, resumes instantly).",
+		Scopes:      all, Launch: true},
+	{Key: IdleDisconnect, Type: Int, Category: catSessions, Default: 0, Min: ip(60), Max: ip(7 * 86400), Unit: "seconds",
+		ZeroLabel:   "Off",
+		Label:       "Idle disconnect",
+		Description: "Disconnect browsers after no keyboard, mouse, touch or gamepad input for this long. The session keeps running; the keepalive countdown starts. 0 = off.",
+		Scopes:      all, Launch: true},
 
 	{Key: ClipboardUp, Type: Bool, Category: catClipboard, Default: true,
 		Label: "Clipboard: local → session", Description: "Allow pasting from the user's device into the session.", Scopes: all},
@@ -131,6 +180,64 @@ var Defs = []Def{
 		Label:       "App installer",
 		Description: "Show the Selkies Apps panel, which installs extra apps (proot-apps) into the user's home. It works by letting the web client run commands in the session, so it stays off with kiosk mode or a hardened desktop.",
 		Scopes:      all},
+
+	{Key: Sharing, Type: Enum, Category: catSharing, Default: SharingOff,
+		Options:     []string{SharingOff, SharingView, SharingControl},
+		Label:       "Session sharing",
+		Description: "Let owners share their sessions with other people: off, view only, or also full control (keyboard and mouse).",
+		Scopes:      all},
+	{Key: SharingLinks, Type: Bool, Category: catSharing, Default: false,
+		Label:       "Share links",
+		Description: "Allow sharing by link: anyone signed in to webtopUI who has the link can join. Off: owners share with named users only.",
+		Scopes:      all},
+	{Key: SharingGuestLinks, Type: Bool, Category: catSharing, Default: false,
+		Label:       "Guest links",
+		Description: "Allow share links that work without signing in. Needs share links.",
+		Scopes:      all},
+	{Key: SharingMaxLife, Type: Int, Category: catSharing, Default: 86400, Min: ip(300), Max: ip(30 * 86400), Unit: "seconds",
+		Label:       "Share lifetime",
+		Description: "Longest a share may last before it is revoked automatically.",
+		Scopes:      all},
+
+	{Key: StreamingEncoder, Type: Enum, Category: catStreaming, Default: "any",
+		Options:     []string{"any", "h264enc", "h265enc", "vp8enc", "vp9enc", "av1enc", "jpeg"},
+		Label:       "Video encoder",
+		Description: "Lock the stream to one encoder. Any: the client picks among those the host supports.",
+		Scopes:      all, Launch: true},
+	{Key: MaxFramerate, Type: Int, Category: catStreaming, Default: 0, Min: ip(8), Max: ip(240), Unit: "fps",
+		ZeroLabel:   "No cap",
+		Label:       "Frame rate cap",
+		Description: "Highest frame rate the client may choose.",
+		Scopes:      all, Launch: true},
+	{Key: MaxVideoBitrate, Type: Int, Category: catStreaming, Default: 0, Min: ip(100), Max: ip(1000000), Unit: "kbps",
+		ZeroLabel:   "No cap",
+		Label:       "Bitrate cap",
+		Description: "Highest video bitrate the client may choose.",
+		Scopes:      all, Launch: true},
+	{Key: MultiMonitor, Type: Bool, Category: catStreaming, Default: true,
+		Label:       "Multiple monitors",
+		Description: "Allow opening a second display in another browser window.",
+		Scopes:      all, Launch: true},
+
+	{Key: Watermark, Type: Bool, Category: catWatermark, Default: false,
+		Label:       "Watermark",
+		Description: "Burn the user's name, address and the launch time into the streamed picture, so screenshots and photos can be traced.",
+		Scopes:      all, Launch: true},
+	{Key: WatermarkLocation, Type: Enum, Category: catWatermark, Default: "animated",
+		Options:     []string{"top_left", "top_right", "bottom_left", "bottom_right", "center", "animated"},
+		Label:       "Watermark position",
+		Description: "Where the watermark sits; animated moves it around the screen.",
+		Scopes:      all, Launch: true},
+
+	{Key: InternetAccess, Type: Bool, Category: catNetwork, Default: true,
+		Label:       "Internet access",
+		Description: "Off: the session's own network has no route out; it reaches only the Docker networks its workspace joins.",
+		Scopes:      all},
+
+	{Key: Require2FA, Type: Bool, Category: catSecurity, Default: false,
+		Label:       "Require two-factor authentication",
+		Description: "Users must sign in with a second factor (authenticator app or security key) and enroll one at their next sign-in. Applies to local and LDAP accounts; OIDC and SAML sign-ins rely on the identity provider.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
 }
 
 var byKey = func() map[string]*Def {
@@ -216,6 +323,9 @@ func (d *Def) normalize(v any) (any, error) {
 		default:
 			return nil, fmt.Errorf("must be a number")
 		}
+		if n == 0 && d.ZeroLabel != "" {
+			return 0, nil
+		}
 		if d.Min != nil && n < *d.Min {
 			return nil, fmt.Errorf("must be at least %d", *d.Min)
 		}
@@ -289,6 +399,39 @@ type Resolved struct {
 // workspace. Group keys only apply when the key allows the group scope, and
 // so on.
 func Resolve(system Values, groups []GroupValues, workspace Values) Resolved {
+	return ResolveLaunch(system, groups, workspace, nil)
+}
+
+// ValidateLaunch checks per-launch overrides: only keys marked Launch.
+func ValidateLaunch(raw map[string]any) (Values, map[string]string) {
+	out := Values{}
+	errs := map[string]string{}
+	for k, v := range raw {
+		d, ok := byKey[k]
+		if !ok {
+			errs[k] = "unknown setting"
+			continue
+		}
+		if !d.Launch {
+			errs[k] = "cannot be overridden at launch"
+			continue
+		}
+		nv, err := d.normalize(v)
+		if err != nil {
+			errs[k] = err.Error()
+			continue
+		}
+		out[k] = nv
+	}
+	if len(errs) == 0 {
+		errs = nil
+	}
+	return out, errs
+}
+
+// ResolveLaunch is Resolve plus a last layer of per-launch overrides, which
+// only applies to keys marked Launch (validated by ValidateLaunch).
+func ResolveLaunch(system Values, groups []GroupValues, workspace, launch Values) Resolved {
 	r := Resolved{Values: Values{}, Source: map[string]string{}}
 	sorted := append([]GroupValues(nil), groups...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -312,6 +455,26 @@ func Resolve(system Values, groups []GroupValues, workspace Values) Resolved {
 		}
 		if v, ok := workspace[d.Key]; ok && d.allowed(ScopeWorkspace) {
 			r.Values[d.Key], r.Source[d.Key] = v, "workspace"
+		}
+		if v, ok := launch[d.Key]; ok && d.Launch {
+			r.Values[d.Key], r.Source[d.Key] = v, "launch"
+		}
+	}
+	return r
+}
+
+// String returns a string value ("" if missing or of another type).
+func (r Resolved) String(k string) string { s, _ := r.Values[k].(string); return s }
+
+// FromValues wraps stored resolved values (sessions.resolved_policy), filling
+// keys added since the session launched with their defaults.
+func FromValues(v Values) Resolved {
+	r := Resolved{Values: Values{}, Source: map[string]string{}}
+	for _, d := range Defs {
+		if x, ok := v[d.Key]; ok {
+			r.Values[d.Key] = x
+		} else {
+			r.Values[d.Key] = d.Default
 		}
 	}
 	return r

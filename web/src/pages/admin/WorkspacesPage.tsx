@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { AlertTriangle, Download, Library, Pencil, Plus, RefreshCcw, SearchCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, Library, Pencil, Plus, RefreshCcw, SearchCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useCheckWorkspaceUpdate, useDeleteWorkspace, useGroups, usePullWorkspace, useWorkspaces } from '@/api/admin';
 import type { Workspace } from '@/api/types';
@@ -13,6 +13,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip } from '@/components/ui/tooltip';
+import { useCan } from '@/lib/auth';
 import { gpuOption } from '@/lib/graphics';
 import { toast } from '@/lib/toast';
 
@@ -49,6 +50,7 @@ function CompatIcon({ workspace }: { workspace: Workspace }) {
 export function WorkspacesPage() {
   const workspaces = useWorkspaces({ pollWhilePulling: true });
   const groups = useGroups();
+  const canManage = useCan()('workspaces.manage');
   const pull = usePullWorkspace();
   const check = useCheckWorkspaceUpdate();
   const del = useDeleteWorkspace();
@@ -63,6 +65,7 @@ export function WorkspacesPage() {
         title="Workspaces"
         description="Images users can launch. Install from the built-in registry or add any Selkies-based image."
         actions={
+          canManage && (
           <>
             <Link to="/admin/workspaces/registry" className={buttonVariants()} data-testid="workspace-add-registry">
               <Library aria-hidden />
@@ -74,9 +77,10 @@ export function WorkspacesPage() {
               data-testid="workspace-add-custom"
             >
               <Plus aria-hidden />
-              Add custom image
+              Add custom image or link
             </Link>
           </>
+          )
         }
       />
       <ErrorAlert error={workspaces.error} onRetry={() => void workspaces.refetch()} className="mb-4" />
@@ -128,7 +132,17 @@ export function WorkspacesPage() {
                     <CompatIcon workspace={w} />
                   </div>
                   <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                    <span className="capitalize">{w.family}</span>
+                    <span className="capitalize">{w.kind === 'link' ? 'Link' : w.family}</span>
+                    {w.hidden && (
+                      <Badge variant="outline" title="Not shown in the catalog" data-testid="workspace-hidden">
+                        Hidden
+                      </Badge>
+                    )}
+                    {w.profile_mode !== 'off' && (
+                      <Badge variant="outline" title="Users keep their files between sessions">
+                        {w.profile_mode === 'opt_in' ? 'Profile (opt-in)' : 'Profile'}
+                      </Badge>
+                    )}
                     {w.gpu !== 'none' && (
                       <Badge variant="info" title={w.gpu_device || undefined} data-testid="workspace-gpu">
                         {gpuOption(w.gpu).short}
@@ -142,17 +156,30 @@ export function WorkspacesPage() {
                   </div>
                 </TableCell>
                 <TableCell className="max-w-64">
-                  <div className="truncate font-mono text-xs" title={w.image}>
-                    {w.image}
-                  </div>
-                  {w.image_digest && (
+                  {w.kind === 'link' ? (
+                    <a
+                      href={w.link_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 truncate text-xs hover:underline"
+                      title={w.link_url}
+                    >
+                      <ExternalLink className="size-3 shrink-0" aria-hidden />
+                      <span className="truncate">{w.link_url}</span>
+                    </a>
+                  ) : (
+                    <div className="truncate font-mono text-xs" title={w.image}>
+                      {w.image}
+                    </div>
+                  )}
+                  {w.kind !== 'link' && w.image_digest && (
                     <div className="truncate font-mono text-[11px] text-muted-foreground" title={w.image_digest}>
                       {w.image_digest.slice(0, 19)}…
                     </div>
                   )}
                 </TableCell>
                 <TableCell>
-                  <ImageStatusCell workspace={w} />
+                  {w.kind === 'link' ? <span className="text-muted-foreground">—</span> : <ImageStatusCell workspace={w} />}
                 </TableCell>
                 <TableCell>
                   {w.enabled ? <Badge variant="success">Enabled</Badge> : <Badge>Disabled</Badge>}
@@ -169,6 +196,8 @@ export function WorkspacesPage() {
                 </TableCell>
                 <TableCell>
                   <div className="flex justify-end gap-1">
+                    {canManage && w.kind !== 'link' && (
+                    <>
                     <Button
                       size="sm"
                       variant={w.update_available || w.image_status !== 'ready' ? 'default' : 'outline'}
@@ -202,16 +231,19 @@ export function WorkspacesPage() {
                     >
                       {!busyCheck && <SearchCheck />}
                     </Button>
+                    </>
+                    )}
                     <Link
                       to="/admin/workspaces/$workspaceId"
                       params={{ workspaceId: w.id }}
                       className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
-                      title="Edit"
-                      aria-label={`Edit ${w.name}`}
+                      title={canManage ? 'Edit' : 'View'}
+                      aria-label={`${canManage ? 'Edit' : 'View'} ${w.name}`}
                       data-testid="workspace-edit"
                     >
                       <Pencil />
                     </Link>
+                    {canManage && (
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -223,6 +255,7 @@ export function WorkspacesPage() {
                     >
                       <Trash2 />
                     </Button>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>

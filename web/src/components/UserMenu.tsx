@@ -1,6 +1,6 @@
-import { ChevronDown, KeyRound, LogOut } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { BookOpenText, ChevronDown, HardDrive, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-import { useLogout } from '@/api/auth';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -11,15 +11,18 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/auth';
+import { useSignOut } from '@/lib/signOut';
 import { toast } from '@/lib/toast';
 import { ChangePasswordForm } from './ChangePasswordForm';
 
 export function UserMenu() {
   const { me, info } = useAuth();
   const { user } = me;
-  const logout = useLogout();
+  const navigate = useNavigate();
+  const { signOut } = useSignOut();
   const [changing, setChanging] = useState(false);
   const name = user.display_name || user.username;
+  const isLocal = user.realm === 'local';
 
   return (
     <>
@@ -44,13 +47,28 @@ export function UserMenu() {
             <span className="truncate font-medium">{name}</span>
             <Badge variant={user.role === 'admin' ? 'default' : 'secondary'}>{user.role}</Badge>
           </div>
-          <div className="truncate text-xs text-muted-foreground">{user.email || user.username}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {user.email || user.username}
+            {user.provider_name && ` · ${user.provider_name}`}
+          </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => setChanging(true)} data-testid="change-password">
-          <KeyRound /> Change password
+        <DropdownMenuItem onSelect={() => void navigate({ to: '/account/security' })} data-testid="menu-security">
+          <ShieldCheck /> Security
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => logout.mutate()} data-testid="logout">
+        <DropdownMenuItem onSelect={() => void navigate({ to: '/account/profiles' })} data-testid="menu-profiles">
+          <HardDrive /> Profiles
+        </DropdownMenuItem>
+        {isLocal && (
+          <DropdownMenuItem onSelect={() => setChanging(true)} data-testid="change-password">
+            <KeyRound /> Change password
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => void navigate({ to: '/api-docs' })} data-testid="menu-api">
+          <BookOpenText /> API
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={signOut} data-testid="logout">
           <LogOut /> Sign out
         </DropdownMenuItem>
         <DropdownMenuSeparator />

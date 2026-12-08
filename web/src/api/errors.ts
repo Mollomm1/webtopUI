@@ -1,3 +1,5 @@
+import type { MfaChallenge } from './types';
+
 /** Error thrown for every non-2xx API response (and for network failures, status 0). */
 export class ApiError extends Error {
   readonly status: number;
@@ -5,6 +7,8 @@ export class ApiError extends Error {
   readonly fields?: Record<string, string>;
   /** The conflicting session, for `profile_in_use`. */
   readonly sessionId?: string;
+  /** Second-factor challenge, for `mfa_required` on login. */
+  readonly mfa?: MfaChallenge;
   /** False when the server sent no `{error}` body and `message` is a generic fallback. */
   readonly fromServer: boolean;
 
@@ -15,6 +19,7 @@ export class ApiError extends Error {
     fields?: Record<string, string>,
     fromServer = true,
     sessionId?: string,
+    mfa?: MfaChallenge,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -23,18 +28,25 @@ export class ApiError extends Error {
     this.fields = fields;
     this.fromServer = fromServer;
     this.sessionId = sessionId;
+    this.mfa = mfa;
   }
 }
 
 function isErrorBody(
   v: unknown,
-): v is { error: string; code?: string; fields?: Record<string, string>; session_id?: string } {
+): v is {
+  error: string;
+  code?: string;
+  fields?: Record<string, string>;
+  session_id?: string;
+  mfa?: MfaChallenge;
+} {
   return typeof v === 'object' && v !== null && typeof (v as { error?: unknown }).error === 'string';
 }
 
 export function toApiError(response: Response, body: unknown): ApiError {
   if (isErrorBody(body)) {
-    return new ApiError(response.status, body.error, body.code, body.fields, true, body.session_id);
+    return new ApiError(response.status, body.error, body.code, body.fields, true, body.session_id, body.mfa);
   }
   const fallback =
     response.status === 401

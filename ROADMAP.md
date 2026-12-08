@@ -24,11 +24,11 @@ No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
 
 - [x] Decide stack, v0.1 target, session-origin model, license, runtime (PLAN §9, decided 2026-12-08)
 - [x] **S1** Go reverse-proxy PoC: webtop behind subdomain and `SUBFOLDER` routing, injected basic auth, WSS, audio, mic, gamepad over HTTPS ([result](docs/spikes/s1-proxy.md); mic and gamepad with real devices still to be tried by hand)
-- [ ] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke (deferred to Phase 2, sharing)
+- [x] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke ([result](docs/spikes/s2-secure-mode.md), done in Phase 2; `TestSecureMode` integration test)
 - [x] **S3** Policy matrix: verify every DLP env var and `|locked` on webtop flavors and top LSIO app images; record results as test fixtures ([result](docs/spikes/s3-policy-matrix.md): 6 images, fixtures in `test/integration/testdata`)
-- [x] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior ([result](docs/spikes/s4-lifecycle.md); pause and stop/start are measured in Phase 2, which adds them)
+- [x] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior ([result](docs/spikes/s4-lifecycle.md); pause and stop/start measured in Phase 2)
 - [ ] **S5** Recording PoC: `SELKIES_RECORDING_SOCKET` → ffmpeg → MP4 (audio?); capture audit-webhook payload samples (deferred to Phase 3, recording)
-- [ ] **S6** Input-idle detection approach (deferred to Phase 2, idle disconnect)
+- [x] **S6** Input-idle detection approach ([result](docs/spikes/s6-idle.md), done in Phase 2: the gateway classifies client→server WebSocket messages)
 - [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only) (deferred: only path routing needs it)
 - [x] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md` (`cmd/webtopui-agent` arrives with Phase 4)
 - [x] ADRs written for each decision in `docs/adr/`
@@ -89,38 +89,39 @@ All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md).
 **Goal:** good enough to replace Kasm for a small organization.
 
 **Identity & access**
-- [ ] TOTP and WebAuthn 2FA; `require_2fa`, self-enrollment, admin reset
-- [ ] OIDC (with group-claim mapping and single logout), then SAML 2.0 and LDAP/AD
-- [ ] Full group settings with priority-based resolution (PLAN §6.4)
-- [ ] RBAC: roles = permission sets bound to groups; granular admin permissions
-- [ ] API keys (hashed, expiring, role-bound)
+- [x] TOTP and WebAuthn 2FA; `require_2fa`, self-enrollment, admin reset (plus recovery codes; [ADR 0017](docs/adr/0017-api-keys-and-second-factors.md))
+- [x] OIDC (with group-claim mapping and single logout), then SAML 2.0 and LDAP/AD ([ADR 0015](docs/adr/0015-external-identity-providers.md), [docs/sso.md](docs/sso.md))
+- [x] Full group settings with priority-based resolution (PLAN §6.4)
+- [x] RBAC: roles = permission sets bound to groups; granular admin permissions ([ADR 0013](docs/adr/0013-rbac-roles-bound-to-groups.md))
+- [x] API keys (hashed, expiring, role-bound)
 
 **Sessions**
-- [ ] Stop/start and pause/resume; keepalive expiration actions (delete/stop/pause)
-- [ ] Idle disconnect (based on the Phase 0 S6 result)
-- [ ] **Session sharing** via secure mode: view-only and full-control links, per-user or link-based, revocable, expiring
-- [ ] Admin shadowing (view or take over any session) with audit trail
-- [ ] Session history and event timeline
+- [x] Stop/start and pause/resume; keepalive expiration actions (delete/stop/pause)
+- [x] Idle disconnect (based on the Phase 0 S6 result; [ADR 0016](docs/adr/0016-input-idle-detection-in-the-gateway.md))
+- [x] **Session sharing** via secure mode: view-only and full-control links, per-user or link-based, revocable, expiring ([ADR 0014](docs/adr/0014-sharing-through-selkies-secure-mode.md))
+- [x] Admin shadowing (view or take over any session) with audit trail
+- [x] Session history and event timeline
 
 **Workspaces**
-- [ ] Volume and file mappings with `{username}`/`{user_id}`/attribute templates (system/group/workspace/user)
-- [ ] Exec hooks (`first_launch`, `go`, `assign`), launch forms, admin run-config override (validated)
-- [ ] Link workspaces, session banner, hide-from-dashboard
-- [ ] Network selection / restrict-to-network
+- [x] Volume and file mappings with `{username}`/`{user_id}`/attribute templates (system/group/workspace/user)
+- [x] Exec hooks (`first_launch`, `go`, `assign`), launch forms, admin run-config override (validated)
+- [x] Link workspaces, session banner, hide-from-dashboard
+- [x] Network selection / restrict-to-network
 - [x] GPU on a single host: `/dev/dri` and NVIDIA, GPU choice per workspace, `DRINODE`/`DRI_NODE`, optional forced Wayland ([ADR 0012](docs/adr/0012-gpu-acceleration.md); a per-GPU session limit comes with the Phase 4 scheduler)
 
 **DLP & UX**
-- [ ] Per-session watermark (username, IP, time) via generated PNG
-- [ ] Streaming profiles (encoder, FPS and bitrate caps), multi-monitor toggle
-- [ ] Profile management: enforce / user opt-in / reset
+- [x] Per-session watermark (username, IP, time) via generated PNG
+- [x] Streaming profiles (encoder, FPS and bitrate caps), multi-monitor toggle
+- [x] Profile management: enforce / user opt-in / reset
 
 **Platform**
-- [ ] Public REST API `/api/v1` (OpenAPI 3.1) + docs site
-- [ ] Audit log (our events and Selkies audit webhook), basic admin dashboard (active sessions, launches per day, top workspaces)
-- [ ] Branding: logo, colors, login notice, page title
-- [ ] PWA manifest
+- [x] Public REST API `/api/v1` (OpenAPI 3.1) + docs site (built-in reference at `/api-docs`; [docs/api.md](docs/api.md))
+- [x] Audit log (our events and Selkies audit webhook), basic admin dashboard (active sessions, launches per day, top workspaces)
+- [x] Branding: logo, colors, login notice, page title
+- [x] PWA manifest
 
 **Exit criteria:** OIDC-backed org of 50 users on one host. Sharing works across two users with revocation. API lets an external app launch and destroy sessions.
+All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md#phase-2-exit-criteria).
 
 ---
 

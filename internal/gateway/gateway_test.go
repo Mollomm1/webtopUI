@@ -37,12 +37,19 @@ func (f fakeTargets) Target(_ context.Context, id string) (*sessions.Target, err
 type fakeLogins struct {
 	mu    sync.Mutex
 	valid map[string]bool
+	parts map[string]bool
 }
 
 func (f *fakeLogins) AuthSessionValid(_ context.Context, id string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.valid[id], nil
+}
+
+func (f *fakeLogins) ParticipantActive(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.parts[id], nil
 }
 
 // upstream records what the gateway forwards and answers like a desktop.
@@ -100,7 +107,8 @@ func newEnv(t *testing.T, mode string) *env {
 		sidA: {SessionID: sidA, UserID: "alice", Addr: addr, AuthHeader: "Basic c2VjcmV0"},
 		sidB: {SessionID: sidB, UserID: "bob", Addr: addr, AuthHeader: "Basic b3RoZXI="},
 	}
-	logins := &fakeLogins{valid: map[string]bool{"login-alice": true, "login-bob": true}}
+	logins := &fakeLogins{valid: map[string]bool{"login-alice": true, "login-bob": true},
+		parts: map[string]bool{"share-bob": true}}
 	g := newGateway(cfg, targets, sessions.NewTracker(), logins, keys, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return &env{g: g, up: up, logins: logins, cfg: cfg}
 }
@@ -116,10 +124,19 @@ func (e *env) do(sid, path string, cookies ...*http.Cookie) *httptest.ResponseRe
 	return w
 }
 
-// connect redeems a fresh ticket for (sid, user, login) and returns the desk cookie.
+func owner(user, login string) Access {
+	return Access{UserID: user, LoginID: login, ParticipantID: Owner, Controller: true}
+}
+
+// connect redeems a fresh ticket for (sid, user, login) as the owner and returns the desk cookie.
 func (e *env) connect(t *testing.T, sid, user, login string) *http.Cookie {
 	t.Helper()
-	u, err := url.Parse(e.g.IssueTicket(sid, user, login))
+	return e.connectAs(t, sid, owner(user, login))
+}
+
+func (e *env) connectAs(t *testing.T, sid string, a Access) *http.Cookie {
+	t.Helper()
+	u, err := url.Parse(e.g.IssueTicket(sid, a))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +144,11 @@ func (e *env) connect(t *testing.T, sid, user, login string) *http.Cookie {
 		t.Fatalf("ticket URL %s", u)
 	}
 	w := e.do(sid, u.RequestURI())
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+	want := "/"
+	if a.Token != "" {
+		want = "/#token=" + url.QueryEscape(a.Token)
+	}
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
 		t.Fatalf("connect: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	for _, c := range w.Result().Cookies() {
@@ -178,7 +199,7 @@ func TestTicketExchangeAndProxy(t *testing.T) {
 
 func TestTicketIsSingleUseAndSessionBound(t *testing.T) {
 	e := newEnv(t, config.RoutingSubdomain)
-	u, _ := url.Parse(e.g.IssueTicket(sidA, "alice", "login-alice"))
+	u, _ := url.Parse(e.g.IssueTicket(sidA, owner("alice", "login-alice")))
 
 	// Presented on another session's origin: refused, and burned.
 	if w := e.do(sidB, u.RequestURI()); w.Code != http.StatusUnauthorized {
@@ -188,7 +209,7 @@ func TestTicketIsSingleUseAndSessionBound(t *testing.T) {
 		t.Fatalf("burned ticket accepted: %d", w.Code)
 	}
 
-	u, _ = url.Parse(e.g.IssueTicket(sidA, "alice", "login-alice"))
+	u, _ = url.Parse(e.g.IssueTicket(sidA, owner("alice", "login-alice")))
 	if w := e.do(sidA, u.RequestURI()); w.Code != http.StatusSeeOther {
 		t.Fatalf("first use: %d", w.Code)
 	}
@@ -256,22 +277,119 @@ func TestSessionIDFromHost(t *testing.T) {
 
 func TestPathModeScopesCookies(t *testing.T) {
 	e := newEnv(t, config.RoutingPath)
-	if got := e.g.IssueTicket(sidA, "alice", "login-alice"); got != "/s/"+sidA+"/" {
-		t.Fatalf("path-mode connect URL = %q", got)
+	base := "/s/" + sidA + "/"
+	ticket := e.g.IssueTicket(sidA, Access{UserID: "alice", LoginID: "login-alice", ParticipantID: Owner, Token: "tok"})
+	if !strings.HasPrefix(ticket, base+"_webtopui/connect?t=") {
+		t.Fatalf("path-mode connect URL = %q", ticket)
 	}
-	r := httptest.NewRequest(http.MethodGet, "http://webtop.test/s/"+sidA+"/", nil)
-	w := httptest.NewRecorder()
-	e.g.ServePath(w, r, sidA, "alice", "login-alice")
+	serve := func(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "http://webtop.test"+path, nil)
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		e.g.ServePath(w, r, sidA)
+		return w
+	}
+	if w := serve(base); w.Code != http.StatusUnauthorized {
+		t.Fatalf("path mode without a desk cookie: %d", w.Code)
+	}
+	w := serve(ticket)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != base+"#token=tok" {
+		t.Fatalf("path connect: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	var desk *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == e.g.DeskCookieName() {
+			desk = c
+		}
+	}
+	if desk == nil || desk.Path != base {
+		t.Fatalf("desk cookie %+v, want path %s", desk, base)
+	}
+	w = serve(base, desk)
 	if w.Code != http.StatusOK {
 		t.Fatalf("path proxy: %d", w.Code)
 	}
 	if got := w.Header().Values("Set-Cookie"); len(got) != 1 || got[0] != "app=1; Path=/s/"+sidA+"/" {
 		t.Errorf("Set-Cookie = %q", got)
 	}
-	w = httptest.NewRecorder()
-	e.g.ServePath(w, httptest.NewRequest(http.MethodGet, "http://webtop.test/s/"+sidA+"/", nil), sidA, "bob", "login-bob")
-	if w.Code != http.StatusNotFound {
+	// Bob owning a cookie for alice's session as "owner" is refused.
+	bob := e.g.IssueTicket(sidA, owner("bob", "login-bob"))
+	w = serve(bob)
+	for _, c := range w.Result().Cookies() {
+		if c.Name == e.g.DeskCookieName() {
+			desk = c
+		}
+	}
+	if w := serve(base, desk); w.Code != http.StatusNotFound {
 		t.Errorf("non-owner in path mode: %d", w.Code)
+	}
+}
+
+// TestSharesAndRevocation: a participant connects with its own Selkies
+// token; revoking it closes access at once.
+func TestSharesAndRevocation(t *testing.T) {
+	e := newEnv(t, config.RoutingSubdomain)
+	share := Access{UserID: "bob", LoginID: "login-bob", ParticipantID: "share-bob", Token: "bob tok", Controller: false}
+	desk := e.connectAs(t, sidA, share)
+	if w := e.do(sidA, "/", desk); w.Code != http.StatusOK {
+		t.Fatalf("participant: %d", w.Code)
+	}
+	e.logins.mu.Lock()
+	e.logins.parts["share-bob"] = false
+	e.logins.mu.Unlock()
+	e.g.DisconnectParticipant("share-bob")
+	if w := e.do(sidA, "/", desk); w.Code != http.StatusForbidden {
+		t.Errorf("revoked participant: %d", w.Code)
+	}
+	// A guest link (no login) is checked only against its participant.
+	e.logins.mu.Lock()
+	e.logins.parts["guest"] = true
+	e.logins.mu.Unlock()
+	guest := e.connectAs(t, sidA, Access{ParticipantID: "guest", Token: "g"})
+	if w := e.do(sidA, "/", guest); w.Code != http.StatusOK {
+		t.Errorf("guest: %d", w.Code)
+	}
+	// Logging out everywhere does not touch guests, and a forged
+	// participant id in the cookie is impossible (signed).
+	e.g.ForgetUser("alice", "")
+	if w := e.do(sidA, "/", guest); w.Code != http.StatusOK {
+		t.Errorf("guest after owner logout: %d", w.Code)
+	}
+}
+
+// TestSecureModeHeaders: in secure mode a client's own bearer token passes
+// through, the master token header never does, and compression is not
+// negotiated (S6 input inspection).
+func TestSecureModeHeaders(t *testing.T) {
+	e := newEnv(t, config.RoutingSubdomain)
+	tg := e.g.targets.(fakeTargets)
+	tg[sidA].Secure = true
+	desk := e.connect(t, sidA, "alice", "login-alice")
+	send := func(h map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "http://"+sidA+".webtop.test/api/x", nil)
+		r.AddCookie(desk)
+		for k, v := range h {
+			r.Header.Set(k, v)
+		}
+		e.g.ServeSubdomain(httptest.NewRecorder(), r, sidA)
+		return e.up.lastRequest()
+	}
+	got := send(map[string]string{"Authorization": "Bearer participant", "Selkies-Authorization": "Bearer master",
+		"Sec-WebSocket-Extensions": "permessage-deflate"})
+	if got.Header.Get("Authorization") != "Bearer participant" {
+		t.Errorf("client bearer not kept: %q", got.Header.Get("Authorization"))
+	}
+	if got.Header.Get("Selkies-Authorization") != "" || got.Header.Get("Sec-WebSocket-Extensions") != "" {
+		t.Errorf("headers leaked: %v", got.Header)
+	}
+	if got = send(map[string]string{"Authorization": "Basic Zm9vOmJhcg=="}); got.Header.Get("Authorization") != "Basic c2VjcmV0" {
+		t.Errorf("basic auth not replaced: %q", got.Header.Get("Authorization"))
+	}
+	tg[sidA].Secure = false
+	if got = send(map[string]string{"Authorization": "Bearer participant"}); got.Header.Get("Authorization") != "Basic c2VjcmV0" {
+		t.Errorf("non-secure session must always get basic auth: %q", got.Header.Get("Authorization"))
 	}
 }
 
@@ -354,5 +472,93 @@ func TestLogoutClosesStreams(t *testing.T) {
 	e.g.ForgetUser("alice", "")
 	if alive(second) {
 		t.Error("ForgetUser left a stream open")
+	}
+}
+
+// TestIdleInputAndCut: controller streams report input (not other
+// messages, not viewers); an idle cut closes streams and refuses the old
+// desk cookie, while a fresh connect works.
+func TestIdleInputAndCut(t *testing.T) {
+	e := newEnv(t, config.RoutingSubdomain)
+	ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		for {
+			typ, msg, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			_ = c.Write(r.Context(), typ, msg)
+		}
+	}))
+	t.Cleanup(ws.Close)
+	addr := strings.TrimPrefix(ws.URL, "http://")
+	e.g.targets = fakeTargets{sidA: {SessionID: sidA, UserID: "alice", Addr: addr, AuthHeader: "Basic eA==", Secure: true}}
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.g.ServeSubdomain(w, r, sidA) }))
+	t.Cleanup(gw.Close)
+	dial := func(desk *http.Cookie) (*websocket.Conn, error) {
+		h := http.Header{}
+		h.Set("Cookie", desk.Name+"="+desk.Value)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(gw.URL, "http")+"/websockets",
+			&websocket.DialOptions{HTTPHeader: h, Host: sidA + ".webtop.test"})
+		if err == nil {
+			t.Cleanup(func() { c.CloseNow() })
+		}
+		return c, err
+	}
+	echo := func(c *websocket.Conn, msg string) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := c.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			return false
+		}
+		_, got, err := c.Read(ctx)
+		return err == nil && string(got) == msg
+	}
+
+	ctl := e.connect(t, sidA, "alice", "login-alice")
+	c, err := dial(ctl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := e.g.tracker.LastInput(sidA)
+	time.Sleep(20 * time.Millisecond)
+	if !echo(c, "_stats_video,{}") || !e.g.tracker.LastInput(sidA).Equal(opened) {
+		t.Fatal("a non-input message counted as input")
+	}
+	if !echo(c, "m,10,20,0,0") || !e.g.tracker.LastInput(sidA).After(opened) {
+		t.Fatal("pointer input not seen")
+	}
+
+	e.logins.mu.Lock()
+	e.logins.parts["viewer"] = true
+	e.logins.mu.Unlock()
+	view := e.connectAs(t, sidA, Access{UserID: "bob", LoginID: "login-bob", ParticipantID: "viewer", Token: "v"})
+	v, err := dial(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond) // past the input throttle
+	before := e.g.tracker.LastInput(sidA)
+	if !echo(v, "kd,65") || !e.g.tracker.LastInput(sidA).Equal(before) {
+		t.Fatal("viewer input counted")
+	}
+
+	e.g.IdleCut(sidA)
+	e.g.DisconnectSession(sidA)
+	if echo(c, "kd,65") || echo(v, "kd,65") {
+		t.Fatal("streams survived the idle disconnect")
+	}
+	if _, err := dial(ctl); err == nil {
+		t.Fatal("old desk cookie reconnected after the idle cut")
+	}
+	fresh := e.connect(t, sidA, "alice", "login-alice")
+	if c2, err := dial(fresh); err != nil || !echo(c2, "m,1,1,0,0") {
+		t.Fatalf("fresh connect after the cut: %v", err)
 	}
 }

@@ -5,9 +5,20 @@
 // ticket for a host-only cookie on the session origin. Path mode: sessions
 // live under /s/<id>/ on the dashboard origin and use the dashboard login.
 //
-// In both modes the gateway checks that the caller owns the session, injects
-// the container's basic-auth header (users never see it), strips webtopUI
-// cookies, proxies HTTP and WebSocket, and counts open streams for the reaper.
+// Path mode: sessions live under /s/<id>/ on the dashboard origin and use the
+// same ticket flow with a cookie scoped to that path.
+//
+// Who may open a session is decided when the ticket is issued (owner, a
+// share participant, an admin shadow); the desk cookie carries that access.
+// Each request re-checks it: the dashboard login behind it (when there is
+// one) must still exist and a participant must not be revoked or expired.
+// Sessions run in Selkies secure mode: after connecting, the page opens with
+// the participant's own Selkies token (#token=), which decides viewer or
+// controller inside the desktop. The gateway injects the container's
+// basic-auth header (users never see it) unless the client presents its
+// token, strips webtopUI cookies, proxies HTTP and WebSocket, counts open
+// streams for the reaper, and watches controller streams for user input
+// (idle disconnect).
 package gateway
 
 import (
@@ -19,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +53,19 @@ const (
 // Store is the part of the store the gateway needs.
 type Store interface {
 	AuthSessionValid(ctx context.Context, id string) (bool, error)
+	ParticipantActive(ctx context.Context, id string) (bool, error)
+}
+
+// Owner is the participant id of a session's owner.
+const Owner = "owner"
+
+// Access describes who a connect ticket admits.
+type Access struct {
+	UserID        string // "" for guests of a link share
+	LoginID       string // dashboard login to re-check ("" = none: API-issued or guest)
+	ParticipantID string // Owner or a session_participants id
+	Token         string // Selkies token of the participant ("" for pre-Phase-2 sessions)
+	Controller    bool   // may send input (counts for idle tracking)
 }
 
 // Targets resolves a ready session to its container (sessions.Manager).
@@ -61,17 +86,20 @@ type Gateway struct {
 	mu      sync.Mutex
 	tickets map[string]ticket
 	logins  map[string]loginCheck
-	streams map[*stream]struct{} // open WebSocket streams, closed when their login ends
+	parts   map[string]loginCheck
+	idleCut map[string]int64     // session id → unix ms of the last idle disconnect
+	streams map[*stream]struct{} // open WebSocket streams, closed when their access ends
 }
 
 type stream struct {
-	userID, loginID string
-	cancel          context.CancelFunc
+	sessionID, userID, loginID, participantID string
+	cancel                                    context.CancelFunc
 }
 
 type ticket struct {
-	sessionID, userID, loginID string
-	expires                    time.Time
+	sessionID string
+	access    Access
+	expires   time.Time
 }
 
 type loginCheck struct {
@@ -89,7 +117,8 @@ func New(cfg *config.Config, mgr *sessions.Manager, st Store, keys *auth.Keys, l
 
 func newGateway(cfg *config.Config, targets Targets, tracker *sessions.Tracker, st Store, keys *auth.Keys, log *slog.Logger) *Gateway {
 	g := &Gateway{cfg: cfg, targets: targets, tracker: tracker, st: st, keys: keys, log: log,
-		tickets: map[string]ticket{}, logins: map[string]loginCheck{}, streams: map[*stream]struct{}{}}
+		tickets: map[string]ticket{}, logins: map[string]loginCheck{}, parts: map[string]loginCheck{},
+		idleCut: map[string]int64{}, streams: map[*stream]struct{}{}}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite:        g.rewrite,
 		ModifyResponse: g.modifyResponse,
@@ -108,19 +137,29 @@ func newGateway(cfg *config.Config, targets Targets, tracker *sessions.Tracker, 
 	return g
 }
 
-// DeskCookieName is the session-origin cookie.
+// DeskCookieName is the session-origin cookie. Path mode scopes it to the
+// session's path, which __Host- cookies cannot have.
 func (g *Gateway) DeskCookieName() string {
-	if g.cfg.Secure() {
+	switch {
+	case g.cfg.Routing.Mode == config.RoutingPath && g.cfg.Secure():
+		return "__Secure-webtopui_desk"
+	case g.cfg.Secure():
 		return "__Host-webtopui_desk"
 	}
 	return "webtopui_desk"
 }
 
-// IssueTicket returns a one-time connect URL for a ready session.
-func (g *Gateway) IssueTicket(sessionID, userID, loginID string) string {
+// sessionBase is the URL path where a session's desktop lives.
+func (g *Gateway) sessionBase(sessionID string) string {
 	if g.cfg.Routing.Mode == config.RoutingPath {
 		return config.SessionPathPrefix(sessionID)
 	}
+	return "/"
+}
+
+// IssueTicket returns a one-time connect URL for a ready session. In
+// subdomain mode it is absolute (the session origin); in path mode relative.
+func (g *Gateway) IssueTicket(sessionID string, a Access) string {
 	tok := auth.RandomToken(32)
 	now := time.Now()
 	g.mu.Lock()
@@ -129,8 +168,11 @@ func (g *Gateway) IssueTicket(sessionID, userID, loginID string) string {
 			delete(g.tickets, k)
 		}
 	}
-	g.tickets[tok] = ticket{sessionID: sessionID, userID: userID, loginID: loginID, expires: now.Add(ticketTTL)}
+	g.tickets[tok] = ticket{sessionID: sessionID, access: a, expires: now.Add(ticketTTL)}
 	g.mu.Unlock()
+	if g.cfg.Routing.Mode == config.RoutingPath {
+		return config.SessionPathPrefix(sessionID) + strings.TrimPrefix(ConnectPath, "/") + "?t=" + tok
+	}
 	return g.cfg.SessionOrigin(sessionID) + ConnectPath + "?t=" + tok
 }
 
@@ -183,8 +225,17 @@ func ValidSessionID(id string) bool {
 
 // ServeSubdomain handles every request to a session origin.
 func (g *Gateway) ServeSubdomain(w http.ResponseWriter, r *http.Request, sessionID string) {
-	if r.URL.Path == ConnectPath {
-		g.connect(w, r, sessionID)
+	g.serve(w, r, sessionID, "/")
+}
+
+// ServePath handles /s/<id>/... in path mode.
+func (g *Gateway) ServePath(w http.ResponseWriter, r *http.Request, sessionID string) {
+	g.serve(w, r, sessionID, config.SessionPathPrefix(sessionID))
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, sessionID, base string) {
+	if r.URL.Path == base+strings.TrimPrefix(ConnectPath, "/") {
+		g.connect(w, r, sessionID, base)
 		return
 	}
 	c, err := r.Cookie(g.DeskCookieName())
@@ -192,22 +243,28 @@ func (g *Gateway) ServeSubdomain(w http.ResponseWriter, r *http.Request, session
 		g.deny(w, r, http.StatusUnauthorized, "Open this desktop from the webtopUI dashboard.")
 		return
 	}
-	userID, loginID, ok := g.verifyDeskCookie(c.Value, sessionID)
-	if !ok || !g.loginValid(r.Context(), loginID) {
+	a, iat, ok := g.verifyDeskCookie(c.Value, sessionID)
+	if !ok || (a.LoginID != "" && !g.loginValid(r.Context(), a.LoginID)) {
 		g.deny(w, r, http.StatusUnauthorized, "Your access to this desktop has expired. Open it again from the dashboard.")
 		return
 	}
-	g.serveTarget(w, r, sessionID, userID, loginID)
+	if a.ParticipantID != Owner && !g.participantValid(r.Context(), a.ParticipantID) {
+		g.deny(w, r, http.StatusForbidden, "This shared desktop is no longer available to you: the share was revoked or has expired.")
+		return
+	}
+	g.mu.Lock()
+	cut := g.idleCut[sessionID]
+	g.mu.Unlock()
+	if cut != 0 && iat <= cut && isUpgrade(r) {
+		g.deny(w, r, http.StatusForbidden, "Disconnected after inactivity. Reconnect from the dashboard.")
+		return
+	}
+	g.serveTarget(w, r, sessionID, a)
 }
 
-// ServePath handles /s/<id>/... in path mode for an authenticated dashboard user.
-func (g *Gateway) ServePath(w http.ResponseWriter, r *http.Request, sessionID, userID, loginID string) {
-	g.serveTarget(w, r, sessionID, userID, loginID)
-}
-
-func (g *Gateway) serveTarget(w http.ResponseWriter, r *http.Request, sessionID, userID, loginID string) {
+func (g *Gateway) serveTarget(w http.ResponseWriter, r *http.Request, sessionID string, a Access) {
 	t, err := g.targets.Target(r.Context(), sessionID)
-	if err != nil || t.UserID != userID {
+	if err != nil || (a.ParticipantID == Owner && t.UserID != a.UserID) {
 		switch {
 		case errors.Is(err, sessions.ErrNotReady):
 			g.deny(w, r, http.StatusServiceUnavailable, "This desktop is not running.")
@@ -224,10 +281,11 @@ func (g *Gateway) serveTarget(w http.ResponseWriter, r *http.Request, sessionID,
 		g.tracker.Open(sessionID)
 		defer g.tracker.Close(sessionID)
 		// Cancelling the request context makes the reverse proxy close both
-		// ends of the WebSocket: that is how logout ends open streams.
+		// ends of the WebSocket: that is how logout, revocation, stop and
+		// idle disconnect end open streams.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
-		st := &stream{userID: userID, loginID: loginID, cancel: cancel}
+		st := &stream{sessionID: sessionID, userID: a.UserID, loginID: a.LoginID, participantID: a.ParticipantID, cancel: cancel}
 		g.mu.Lock()
 		g.streams[st] = struct{}{}
 		g.mu.Unlock()
@@ -237,6 +295,9 @@ func (g *Gateway) serveTarget(w http.ResponseWriter, r *http.Request, sessionID,
 			g.mu.Unlock()
 			cancel()
 		}()
+		if a.Controller {
+			w = &inspectWriter{ResponseWriter: w, onInput: throttle(time.Second, func() { g.tracker.Input(sessionID) })}
+		}
 	} else {
 		g.tracker.Touch(sessionID)
 	}
@@ -248,18 +309,25 @@ func isUpgrade(r *http.Request) bool {
 		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
 }
 
-func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, sessionID string) {
+func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, sessionID, base string) {
 	t, ok := g.redeem(r.URL.Query().Get("t"), sessionID)
 	if !ok {
 		g.deny(w, r, http.StatusUnauthorized, "This link has expired or was already used. Open the desktop again from the dashboard.")
 		return
 	}
-	exp := time.Now().Add(deskCookieTTL)
-	val := strings.Join([]string{t.sessionID, t.userID, t.loginID, strconv.FormatInt(exp.Unix(), 10)}, "|")
+	now := time.Now()
+	exp := now.Add(deskCookieTTL)
+	a := t.access
+	ctl := "v"
+	if a.Controller {
+		ctl = "c"
+	}
+	val := strings.Join([]string{t.sessionID, a.UserID, a.LoginID, a.ParticipantID, ctl,
+		strconv.FormatInt(now.UnixMilli(), 10), strconv.FormatInt(exp.Unix(), 10)}, "|")
 	http.SetCookie(w, &http.Cookie{
 		Name:     g.DeskCookieName(),
 		Value:    g.keys.Sign("desk", val),
-		Path:     "/",
+		Path:     base,
 		Expires:  exp,
 		HttpOnly: true,
 		Secure:   g.cfg.Secure(),
@@ -267,23 +335,84 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, sessionID stri
 	})
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	dest := base
+	if a.Token != "" {
+		// The fragment never reaches a server; the Selkies client reads it.
+		dest += "#token=" + url.QueryEscape(a.Token)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
-func (g *Gateway) verifyDeskCookie(v, sessionID string) (userID, loginID string, ok bool) {
+func (g *Gateway) verifyDeskCookie(v, sessionID string) (Access, int64, bool) {
 	raw, ok := g.keys.Verify("desk", v)
 	if !ok {
-		return "", "", false
+		return Access{}, 0, false
 	}
 	p := strings.Split(raw, "|")
-	if len(p) != 4 || p[0] != sessionID {
-		return "", "", false
+	if len(p) != 7 || p[0] != sessionID || p[3] == "" {
+		return Access{}, 0, false
 	}
-	exp, err := strconv.ParseInt(p[3], 10, 64)
-	if err != nil || time.Now().Unix() > exp {
-		return "", "", false
+	iat, err1 := strconv.ParseInt(p[5], 10, 64)
+	exp, err2 := strconv.ParseInt(p[6], 10, 64)
+	if err1 != nil || err2 != nil || time.Now().Unix() > exp {
+		return Access{}, 0, false
 	}
-	return p[1], p[2], true
+	return Access{UserID: p[1], LoginID: p[2], ParticipantID: p[3], Controller: p[4] == "c"}, iat, true
+}
+
+// participantValid checks (cached 5 s) that a share or shadow is still active.
+func (g *Gateway) participantValid(ctx context.Context, id string) bool {
+	g.mu.Lock()
+	c, ok := g.parts[id]
+	g.mu.Unlock()
+	if ok && time.Since(c.at) < 5*time.Second {
+		return c.ok
+	}
+	valid, err := g.st.ParticipantActive(ctx, id)
+	if err != nil {
+		return false
+	}
+	g.mu.Lock()
+	if len(g.parts) > 10000 {
+		g.parts = map[string]loginCheck{}
+	}
+	g.parts[id] = loginCheck{ok: valid, at: time.Now()}
+	g.mu.Unlock()
+	return valid
+}
+
+// DisconnectSession closes every open stream of a session (stop, pause,
+// delete, idle disconnect).
+func (g *Gateway) DisconnectSession(sessionID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for st := range g.streams {
+		if st.sessionID == sessionID {
+			st.cancel()
+		}
+	}
+}
+
+// DisconnectParticipant closes a revoked participant's streams and forgets
+// its cached check, so its next request is refused.
+func (g *Gateway) DisconnectParticipant(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.parts[id] = loginCheck{ok: false, at: time.Now()}
+	for st := range g.streams {
+		if st.participantID == id {
+			st.cancel()
+		}
+	}
+}
+
+// IdleCut refuses new streams opened with desk cookies issued up to now, so
+// a client cannot reconnect on its own after an idle disconnect; opening the
+// desktop again from the dashboard issues a fresh cookie.
+func (g *Gateway) IdleCut(sessionID string) {
+	g.mu.Lock()
+	g.idleCut[sessionID] = time.Now().UnixMilli()
+	g.mu.Unlock()
 }
 
 // loginValid checks (cached 10 s) that the dashboard login behind a desk
@@ -329,7 +458,7 @@ func (g *Gateway) ForgetUser(userID, keepLoginID string) {
 	defer g.mu.Unlock()
 	g.logins = map[string]loginCheck{}
 	for st := range g.streams {
-		if st.userID == userID && (keepLoginID == "" || st.loginID != keepLoginID) {
+		if st.userID == userID && st.loginID != "" && (keepLoginID == "" || st.loginID != keepLoginID) {
 			st.cancel()
 		}
 	}
@@ -338,7 +467,8 @@ func (g *Gateway) ForgetUser(userID, keepLoginID string) {
 // ourCookies are never forwarded to containers.
 func (g *Gateway) isOurCookie(name string) bool {
 	switch name {
-	case "webtopui_session", "__Host-webtopui_session", "webtopui_desk", "__Host-webtopui_desk":
+	case "webtopui_session", "__Host-webtopui_session", "webtopui_desk", "__Host-webtopui_desk",
+		"__Secure-webtopui_desk", "webtopui_sso", "__Host-webtopui_sso":
 		return true
 	}
 	return false
@@ -350,8 +480,16 @@ func (g *Gateway) rewrite(pr *httputil.ProxyRequest) {
 	pr.Out.URL.Host = t.Addr
 	// Keep the browser's Host so Selkies' same-origin checks see the session origin.
 	pr.Out.Host = pr.In.Host
-	pr.Out.Header.Set("Authorization", t.AuthHeader)
+	// Selkies API calls of a secure-mode page carry the participant's own
+	// token, which decides its role; everything else gets the container's
+	// basic auth (which Selkies treats as a viewer on its API routes).
+	if !(t.Secure && strings.HasPrefix(pr.In.Header.Get("Authorization"), "Bearer ")) {
+		pr.Out.Header.Set("Authorization", t.AuthHeader)
+	}
 	pr.Out.Header.Del("Proxy-Authorization")
+	pr.Out.Header.Del("Selkies-Authorization") // the master token header is the manager's alone
+	// Keep WebSocket frames uncompressed so the gateway can see input (S6).
+	pr.Out.Header.Del("Sec-WebSocket-Extensions")
 	if cs := pr.In.Cookies(); len(cs) > 0 {
 		pr.Out.Header.Del("Cookie")
 		var keep []string

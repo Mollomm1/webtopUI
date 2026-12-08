@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Check, Circle, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage, isApiError } from '@/api/errors';
-import { launchRequest, useCreateSession, useSession } from '@/api/sessions';
+import { launchRequest, useCreateSession, useSession, type LaunchExtras } from '@/api/sessions';
 import type { CatalogItem, SessionState } from '@/api/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -25,10 +25,10 @@ export function useLauncher() {
   const create = useCreateSession();
   const [state, setState] = useState<LaunchState | null>(null);
 
-  const launch = (workspace: CatalogItem) => {
+  const launch = (workspace: CatalogItem, extras?: LaunchExtras) => {
     setState({ workspace });
     const sameLaunch = (cur: LaunchState | null) => cur?.workspace.id === workspace.id && !cur.sessionId;
-    create.mutate(launchRequest(workspace.id), {
+    create.mutate(launchRequest(workspace.id, extras), {
       onSuccess: (s) => setState((cur) => (cur && sameLaunch(cur) ? { ...cur, sessionId: s.id } : cur)),
       onError: (error) => setState((cur) => (cur && sameLaunch(cur) ? { ...cur, error } : cur)),
     });

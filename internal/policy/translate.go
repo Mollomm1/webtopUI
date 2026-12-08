@@ -9,6 +9,13 @@ const (
 	FamilyCustom = "custom" // anything else
 )
 
+// WatermarkPath is where the manager puts a session's watermark PNG.
+const WatermarkPath = "/usr/share/webtopui/watermark.png"
+
+// watermarkLocations maps positions to Selkies' WATERMARK_LOCATION enum.
+var watermarkLocations = map[string]int{"top_left": 1, "top_right": 2, "bottom_left": 3, "bottom_right": 4,
+	"center": 5, "animated": 6}
+
 // locked renders a boolean the client cannot change (Selkies "|locked").
 func locked(b bool) string { return strconv.FormatBool(b) + "|locked" }
 
@@ -90,13 +97,37 @@ func Env(r Resolved) map[string]string {
 		env["SELKIES_UI_SIDEBAR_SHOW_APPS"] = "false"
 	}
 
-	// Sharing goes only through webtopUI's own token flow (Phase 2); until
-	// then every Selkies sharing link is off and its panel hidden.
-	for _, k := range []string{"SELKIES_ENABLE_SHARING", "SELKIES_ENABLE_SHARED", "SELKIES_ENABLE_COLLAB",
+	// Sessions run in Selkies secure mode (the manager sets
+	// SELKIES_MASTER_TOKEN and provisions one token per participant), so the
+	// gateway's tokens decide who views and who controls. Several pages may
+	// join one session (owner, shares, admin shadowing); Selkies' own sharing
+	// links, collaboration and extra gamepad players stay off.
+	env["SELKIES_ENABLE_SHARING"] = "true|locked"
+	for _, k := range []string{"SELKIES_ENABLE_SHARED", "SELKIES_ENABLE_COLLAB",
 		"SELKIES_ENABLE_PLAYER2", "SELKIES_ENABLE_PLAYER3", "SELKIES_ENABLE_PLAYER4"} {
 		env[k] = "false|locked"
 	}
 	env["SELKIES_UI_SIDEBAR_SHOW_SHARING"] = "false"
+
+	// Streaming profile: a single encoder locks it; ranges cap what the
+	// client may pick ("initial,min-max").
+	if enc := r.String(StreamingEncoder); enc != "" && enc != "any" {
+		env["SELKIES_ENCODER"] = enc
+	}
+	if fps := r.Int(MaxFramerate); fps > 0 {
+		env["SELKIES_FRAMERATE"] = strconv.Itoa(min(60, fps)) + ",8-" + strconv.Itoa(fps)
+	}
+	if kbps := r.Int(MaxVideoBitrate); kbps > 0 {
+		env["SELKIES_VIDEO_BITRATE"] = strconv.Itoa(min(8000, kbps)) + ",100-" + strconv.Itoa(kbps)
+	}
+	env["SELKIES_SECOND_SCREEN"] = strconv.FormatBool(r.Bool(MultiMonitor))
+
+	// Watermark: the manager writes a per-session PNG to WatermarkPath
+	// before the container starts; Selkies composites it into every frame.
+	if r.Bool(Watermark) {
+		env["SELKIES_WATERMARK_PATH"] = WatermarkPath
+		env["SELKIES_WATERMARK_LOCATION"] = strconv.Itoa(watermarkLocations[r.String(WatermarkLocation)])
+	}
 	return env
 }
 

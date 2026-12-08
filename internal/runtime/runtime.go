@@ -3,7 +3,9 @@
 package runtime
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -150,6 +153,27 @@ type Spec struct {
 	// Graphics adds GPU devices. Its environment (Graphics.Env) belongs in Env.
 	Graphics   Graphics
 	PolicyHash string
+
+	// Mounts are extra volume and bind mounts (validated volume mappings).
+	Mounts []docker.Mount
+	// Files are written into the container before it starts.
+	Files []File
+	// Networks are existing Docker networks the session joins besides its own.
+	Networks []string
+	// Run options from the workspace's validated run override.
+	Hostname   string
+	DNS        []string
+	DNSSearch  []string
+	ExtraHosts []string
+	Tmpfs      map[string]string
+}
+
+// File is one file written into a container before it starts.
+type File struct {
+	Path     string
+	Content  []byte
+	Mode     int64
+	UID, GID int
 }
 
 // Instance is a created session container.
@@ -173,8 +197,9 @@ func (d *Driver) ProfileVolumeName(userID, workspaceID string) string {
 	return d.opts.ContainerPrefix + "-profile-" + strings.ReplaceAll(userID, "-", "") + "-" + strings.ReplaceAll(workspaceID, "-", "")
 }
 
-// CreateNetwork creates the session's private bridge network and joins the manager to it.
-func (d *Driver) CreateNetwork(ctx context.Context, sessionID string) (string, error) {
+// CreateNetwork creates the session's private bridge network and joins the
+// manager to it. An internal network has no route out of the host.
+func (d *Driver) CreateNetwork(ctx context.Context, sessionID string, internal bool) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	nets, err := d.dc.NetworkList(ctx, nil)
@@ -197,9 +222,10 @@ func (d *Driver) CreateNetwork(ctx context.Context, sessionID string) (string, e
 			return "", fmt.Errorf("session network pool %s is exhausted", d.opts.Pool)
 		}
 		id, err := d.dc.NetworkCreate(ctx, docker.NetworkCreate{
-			Name:   d.networkName(sessionID),
-			Driver: "bridge",
-			Labels: labels,
+			Name:     d.networkName(sessionID),
+			Driver:   "bridge",
+			Internal: internal,
+			Labels:   labels,
 			Options: map[string]string{
 				// Only the session and the manager are on this network; the
 				// manager must reach the session, so ICC stays on here.
@@ -296,6 +322,8 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 	if s.NoNewPrivileges {
 		hc.SecurityOpt = []string{"no-new-privileges=true"}
 	}
+	hc.Mounts = append(hc.Mounts, s.Mounts...)
+	hc.DNS, hc.DNSSearch, hc.ExtraHosts, hc.Tmpfs = s.DNS, s.DNSSearch, s.ExtraHosts, s.Tmpfs
 	if s.ProfileVolume != "" {
 		vl := d.baseLabels("profile")
 		vl[LabelUserID] = s.UserID
@@ -316,8 +344,15 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 
 	stop := 10
 	name := d.ContainerName(s.SessionID)
-	cfg := docker.ContainerConfig{Image: s.Image, Hostname: "webtop", Env: env, Labels: labels, StopTimeout: &stop}
+	hostname := s.Hostname
+	if hostname == "" {
+		hostname = "webtop"
+	}
+	cfg := docker.ContainerConfig{Image: s.Image, Hostname: hostname, Env: env, Labels: labels, StopTimeout: &stop}
 	id, err := d.create(ctx, name, cfg, hc, networkID)
+	if err == nil {
+		err = d.prepare(ctx, id, s)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create container: %w", s.Graphics.explain(err))
 	}
@@ -332,7 +367,10 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 		d.log.Warn("device not on the Docker host; starting the session without it", "session", s.SessionID, "device", dev)
 		_ = d.dc.ContainerRemove(ctx, id)
 		hc.Devices = withoutDevice(hc.Devices, dev)
-		if id, err = d.create(ctx, name, cfg, hc, networkID); err != nil {
+		if id, err = d.create(ctx, name, cfg, hc, networkID); err == nil {
+			err = d.prepare(ctx, id, s)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("create container: %w", s.Graphics.explain(err))
 		}
 		inst.ContainerID = id
@@ -354,6 +392,25 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 		return inst, errors.New("container has no address on its session network")
 	}
 	return inst, nil
+}
+
+// prepare joins a created container to its extra networks and writes its files.
+func (d *Driver) prepare(ctx context.Context, id string, s Spec) error {
+	for _, n := range s.Networks {
+		if err := d.dc.NetworkConnect(ctx, n, id); err != nil {
+			return fmt.Errorf("join network %s: %w", n, err)
+		}
+	}
+	if len(s.Files) > 0 {
+		tarball, err := tarFiles(s.Files)
+		if err != nil {
+			return err
+		}
+		if err := d.dc.CopyToContainer(ctx, id, "/", tarball); err != nil {
+			return fmt.Errorf("write files: %w", err)
+		}
+	}
+	return nil
 }
 
 // create creates a container, replacing one of the same name that survived a
@@ -461,4 +518,161 @@ func (d *Driver) EnsureJoined(ctx context.Context, networkID string) error {
 		return nil
 	}
 	return d.dc.NetworkConnectNoGateway(ctx, networkID, d.self)
+}
+
+// tarFiles builds a tar archive of files (paths absolute), creating parent
+// directories (0755, root-owned unless they already exist in the image).
+func tarFiles(files []File) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dirs := map[string]bool{}
+	now := time.Now()
+	for _, f := range files {
+		p := strings.TrimPrefix(path.Clean(f.Path), "/")
+		parts := strings.Split(p, "/")
+		for i := 1; i < len(parts); i++ {
+			dir := strings.Join(parts[:i], "/") + "/"
+			if dirs[dir] {
+				continue
+			}
+			dirs[dir] = true
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o755, ModTime: now,
+				Uid: f.UID, Gid: f.GID}); err != nil {
+				return nil, err
+			}
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: p, Mode: f.Mode, Size: int64(len(f.Content)),
+			ModTime: now, Uid: f.UID, Gid: f.GID}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(f.Content); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// Stop stops a session container (its filesystem is kept).
+func (d *Driver) Stop(ctx context.Context, containerID string) error {
+	return d.dc.ContainerStop(ctx, containerID, 10*time.Second)
+}
+
+// Start starts a stopped session container and returns its address on networkID.
+func (d *Driver) Start(ctx context.Context, containerID, networkID string) (string, error) {
+	if err := d.dc.ContainerStart(ctx, containerID); err != nil {
+		var ae *docker.APIError
+		if !errors.As(err, &ae) || ae.Status != http.StatusNotModified {
+			return "", err
+		}
+	}
+	c, err := d.dc.ContainerInspect(ctx, containerID)
+	if err != nil {
+		return "", err
+	}
+	for _, n := range c.NetworkSettings.Networks {
+		if n.NetworkID == networkID && n.IPAddress != "" {
+			return n.IPAddress, nil
+		}
+	}
+	return "", errors.New("container has no address on its session network")
+}
+
+// Pause freezes a session container (memory kept).
+func (d *Driver) Pause(ctx context.Context, containerID string) error {
+	return d.dc.ContainerPause(ctx, containerID)
+}
+
+// Unpause resumes a paused session container.
+func (d *Driver) Unpause(ctx context.Context, containerID string) error {
+	return d.dc.ContainerUnpause(ctx, containerID)
+}
+
+// Exec runs a shell command in a session container as root or the desktop
+// user ("abc" in LinuxServer images).
+func (d *Driver) Exec(ctx context.Context, containerID, command, user string, env []string, limit int) (*docker.ExecResult, error) {
+	u := "root"
+	if user == "user" {
+		u = DesktopUser
+	}
+	return d.dc.Exec(ctx, containerID, []string{"/bin/sh", "-c", command}, u, env, limit)
+}
+
+// DesktopUser is the desktop account of LinuxServer images; DesktopUID its
+// default uid/gid (PUID/PGID default 911).
+const (
+	DesktopUser = "abc"
+	DesktopUID  = 911
+)
+
+// ManagerAddr is the address at which a session container reaches the
+// manager: the manager's address on the session network when it runs in a
+// container, else the network's gateway (the host).
+func (d *Driver) ManagerAddr(ctx context.Context, networkID string) (string, error) {
+	n, err := d.dc.NetworkInspect(ctx, networkID)
+	if err != nil {
+		return "", err
+	}
+	if d.self != "" {
+		if c, ok := n.Containers[d.self]; ok && c.IPv4Address != "" {
+			ip, _, _ := strings.Cut(c.IPv4Address, "/")
+			return ip, nil
+		}
+		return "", errors.New("manager is not attached to the session network")
+	}
+	for _, c := range n.IPAM.Config {
+		if c.Gateway != "" {
+			return c.Gateway, nil
+		}
+		if p, err := netip.ParsePrefix(c.Subnet); err == nil {
+			return p.Masked().Addr().Next().String(), nil
+		}
+	}
+	return "", errors.New("session network has no gateway")
+}
+
+// Profile is a persistent profile volume.
+type Profile struct {
+	Volume      string
+	UserID      string
+	WorkspaceID string
+	CreatedAt   string
+}
+
+// Profiles lists persistent profile volumes (of one user when userID is set).
+func (d *Driver) Profiles(ctx context.Context, userID string) ([]Profile, error) {
+	f := d.ManagedFilter("profile")
+	if userID != "" {
+		f[LabelUserID] = userID
+	}
+	vs, err := d.dc.VolumeList(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Profile, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, Profile{Volume: v.Name, UserID: v.Labels[LabelUserID], WorkspaceID: v.Labels[LabelWorkspaceID],
+			CreatedAt: v.CreatedAt})
+	}
+	return out, nil
+}
+
+// UserNetworks lists Docker networks a workspace may join: every network
+// that is not one of webtopUI's session networks or Docker's host/none.
+func (d *Driver) UserNetworks(ctx context.Context) ([]docker.NetworkSummary, error) {
+	all, err := d.dc.NetworkList(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []docker.NetworkSummary
+	for _, n := range all {
+		if n.Labels[LabelManaged] == "true" || n.Name == "host" || n.Name == "none" || n.Driver == "null" || n.Driver == "host" {
+			continue
+		}
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }

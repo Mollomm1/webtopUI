@@ -11,8 +11,20 @@ import {
   useWorkspaces,
 } from '@/api/admin';
 import { fieldError } from '@/api/errors';
-import type { CompatWarning, GPUKind, ImageFamily, PolicyValues, Workspace, WorkspaceInput } from '@/api/types';
+import type {
+  BannerLevel,
+  CompatWarning,
+  GPUKind,
+  ImageFamily,
+  NetworkChoice,
+  PolicyValues,
+  ProfileMode,
+  Workspace,
+  WorkspaceInput,
+  WorkspaceKind,
+} from '@/api/types';
 import { BackLink } from '@/components/BackLink';
+import { BannerAlert } from '@/components/BannerAlert';
 import { ChipInput } from '@/components/ChipInput';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { FormField, SwitchField } from '@/components/FormField';
@@ -30,9 +42,24 @@ import { Select } from '@/components/ui/select';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { useCan } from '@/lib/auth';
 import { GPU_OPTIONS, GRAPHICS_WARNING_LABELS, gpuOption } from '@/lib/graphics';
 import { toast } from '@/lib/toast';
 import { collectCategories } from '@/lib/utils';
+import {
+  hooksFromApi,
+  hooksToApi,
+  launchFormFromApi,
+  launchFormToApi,
+  runOverrideFromApi,
+  runOverrideToApi,
+  type HookDrafts,
+  type LaunchFieldDraft,
+  type RunOverrideDraft,
+} from './workspace/drafts';
+import { ExecHooksCard } from './workspace/ExecHooksCard';
+import { LaunchFormBuilder, launchFormProblem } from './workspace/LaunchFormBuilder';
+import { NetworksCard, RunOverrideCard } from './workspace/RunOverrideCard';
 
 export function WorkspaceEditPage() {
   const { workspaceId } = useParams({ strict: false }) as { workspaceId?: string };
@@ -79,17 +106,36 @@ const NUMBER_FIELDS = [
 
 type NumberKey = (typeof NUMBER_FIELDS)[number]['key'];
 
+const PROFILE_MODES: { value: ProfileMode; label: string; hint: string }[] = [
+  { value: 'off', label: 'Off', hint: 'Every session starts from the image; nothing is kept.' },
+  {
+    value: 'enforced',
+    label: 'Always',
+    hint: "Each user's /config is kept in a volume across sessions. Users can run one session of this workspace at a time.",
+  },
+  {
+    value: 'opt_in',
+    label: 'User chooses at launch',
+    hint: 'Users tick "Keep my files" when they launch. With a profile, they can run one session at a time.',
+  },
+];
+
 function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
   const navigate = useNavigate();
-  const groups = useGroups();
+  const can = useCan();
+  const canManage = can('workspaces.manage');
+  const canListGroups = can('groups.view');
+  const groups = useGroups(canListGroups);
   const allWorkspaces = useWorkspaces();
   const system = useSystemSettings();
   const create = useCreateWorkspace();
   const update = useUpdateWorkspace();
   const mutation = workspace ? update : create;
 
+  const [kind, setKind] = useState<WorkspaceKind>(workspace?.kind ?? 'container');
   const [name, setName] = useState(workspace?.name ?? '');
   const [description, setDescription] = useState(workspace?.description ?? '');
+  const [linkUrl, setLinkUrl] = useState(workspace?.link_url ?? '');
   const [image, setImage] = useState(workspace?.image ?? '');
   const [family, setFamily] = useState<ImageFamily>(workspace?.family ?? 'custom');
   const [categories, setCategories] = useState<string[]>(workspace?.categories ?? []);
@@ -100,40 +146,73 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
     shm_mb: String(workspace?.shm_mb ?? 1024),
     pids_limit: String(workspace?.pids_limit ?? 0),
   });
-  const [persistentProfile, setPersistentProfile] = useState(workspace?.persistent_profile ?? false);
+  const [profileMode, setProfileMode] = useState<ProfileMode>(workspace?.profile_mode ?? 'off');
   const [gpu, setGpu] = useState<GPUKind>(workspace?.gpu ?? 'none');
   const [gpuDevice, setGpuDevice] = useState(workspace?.gpu_device ?? '');
   const [forceWayland, setForceWayland] = useState(workspace?.force_wayland ?? false);
   const [enabled, setEnabled] = useState(workspace?.enabled ?? true);
+  const [hidden, setHidden] = useState(workspace?.hidden ?? false);
+  const [bannerText, setBannerText] = useState(workspace?.banner?.text ?? '');
+  const [bannerLevel, setBannerLevel] = useState<BannerLevel>(workspace?.banner?.level ?? 'info');
+  const [hooks, setHooks] = useState<HookDrafts>(() => hooksFromApi(workspace?.exec_hooks));
+  const [launchForm, setLaunchForm] = useState<LaunchFieldDraft[]>(() => launchFormFromApi(workspace?.launch_form));
+  const [runOverride, setRunOverride] = useState<RunOverrideDraft>(() => runOverrideFromApi(workspace?.run_override));
+  const [networks, setNetworks] = useState<string[]>(workspace?.networks ?? []);
+  const [networkChoice, setNetworkChoice] = useState<NetworkChoice>(workspace?.network_choice ?? 'all');
   // null = untouched; a new workspace then defaults to the system ("All Users") group.
   const [groupIds, setGroupIds] = useState<string[] | null>(workspace ? workspace.group_ids : null);
   const [settings, setSettings] = useState<PolicyValues>(workspace?.settings ?? {});
+  const [localError, setLocalError] = useState<string | null>(null);
 
+  const isLink = kind === 'link';
   const defaultGroupIds = (groups.data ?? []).filter((g) => g.is_system).map((g) => g.id);
   const effectiveGroupIds = groupIds ?? defaultGroupIds;
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const body: WorkspaceInput = {
+    setLocalError(null);
+    const common: WorkspaceInput = {
+      kind,
       name: name.trim(),
       description: description.trim(),
-      family,
       categories,
       thumbnail_url: thumbnailUrl.trim(),
-      cpu_cores: Number(numbers.cpu_cores),
-      memory_mb: Number(numbers.memory_mb),
-      shm_mb: Number(numbers.shm_mb),
-      pids_limit: Number(numbers.pids_limit),
-      persistent_profile: persistentProfile,
-      gpu,
-      gpu_device: gpu === 'none' ? '' : gpuDevice.trim(),
-      force_wayland: forceWayland,
       enabled,
-      group_ids: effectiveGroupIds,
-      settings,
+      hidden,
+      banner: { text: bannerText.trim(), level: bannerLevel },
+      // Without groups.view the list is unknown: leave the server's value (or default) alone.
+      ...(canListGroups ? { group_ids: effectiveGroupIds } : {}),
     };
-    // Changing the image re-pulls it: only send it when it changed.
-    if (!workspace || image.trim() !== workspace.image) body.image = image.trim();
+    let body: WorkspaceInput;
+    if (isLink) {
+      body = { ...common, link_url: linkUrl.trim() };
+    } else {
+      const problem = launchFormProblem(launchForm);
+      if (problem) return setLocalError(problem);
+      if (networkChoice === 'user' && networks.length === 0) {
+        return setLocalError('Select at least one network for users to choose from.');
+      }
+      body = {
+        ...common,
+        family,
+        cpu_cores: Number(numbers.cpu_cores),
+        memory_mb: Number(numbers.memory_mb),
+        shm_mb: Number(numbers.shm_mb),
+        pids_limit: Number(numbers.pids_limit),
+        profile_mode: profileMode,
+        gpu,
+        gpu_device: gpu === 'none' ? '' : gpuDevice.trim(),
+        force_wayland: forceWayland,
+        exec_hooks: hooksToApi(hooks),
+        launch_form: launchFormToApi(launchForm),
+        run_override: runOverrideToApi(runOverride),
+        networks,
+        network_choice: networkChoice,
+        settings,
+      };
+      // Changing the image re-pulls it: only send it when it changed.
+      if (!workspace || image.trim() !== workspace.image) body.image = image.trim();
+    }
 
     if (workspace) {
       update.mutate(
@@ -146,7 +225,9 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
     } else {
       create.mutate(body, {
         onSuccess: (w) => {
-          toast.success(`Workspace ${w.name} created. The image is pulled in the background.`);
+          toast.success(
+            isLink ? `Link ${w.name} created.` : `Workspace ${w.name} created. The image is pulled in the background.`,
+          );
           void navigate({ to: '/admin/workspaces' });
         },
       });
@@ -155,22 +236,27 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
 
   const err = mutation.error;
   const categorySuggestions = collectCategories(allWorkspaces.data ?? []);
+  const profileHint = PROFILE_MODES.find((m) => m.value === profileMode)?.hint;
 
   return (
     <form onSubmit={onSubmit}>
       <BackLink to="/admin/workspaces">Workspaces</BackLink>
       <PageHeader
-        title={workspace ? workspace.name : 'Add custom image'}
+        title={workspace ? workspace.name : isLink ? 'Add link' : 'Add custom image'}
         description={
           workspace
-            ? undefined
-            : 'Any image based on the LinuxServer Selkies base (port 3000) works. The image is pulled after saving.'
+            ? canManage
+              ? undefined
+              : 'Read-only: you do not have the workspaces.manage permission.'
+            : isLink
+              ? 'A catalog tile that opens a web address in a new tab.'
+              : 'Any image based on the LinuxServer Selkies base (port 3000) works. The image is pulled after saving.'
         }
-        actions={workspace && <ImageStatusCell workspace={workspace} />}
+        actions={workspace && !isLink && <ImageStatusCell workspace={workspace} />}
       />
-      {workspace && <CompatWarnings workspace={workspace} />}
+      {workspace && !isLink && <CompatWarnings workspace={workspace} />}
 
-      <div className="flex flex-col gap-6">
+      <fieldset disabled={!canManage} className="flex min-w-0 flex-col gap-6">
         <Card>
           <CardHeader>
             <CardTitle>General</CardTitle>
@@ -179,41 +265,68 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
             <FormField label="Name" htmlFor="ws-name" error={fieldError(err, 'name')}>
               <Input id="ws-name" required value={name} onChange={(e) => setName(e.target.value)} data-testid="ws-name" />
             </FormField>
-            <FormField label="Family" htmlFor="ws-family" error={fieldError(err, 'family')}>
-              <Select
-                id="ws-family"
-                value={family}
-                onChange={(e) => setFamily(e.target.value as ImageFamily)}
-                data-testid="ws-family"
-              >
-                <option value="webtop">Webtop (full desktop)</option>
-                <option value="app">App (single LinuxServer Selkies app)</option>
-                <option value="custom">Custom</option>
+            <FormField label="Type" htmlFor="ws-kind" error={fieldError(err, 'kind')}>
+              <Select id="ws-kind" value={kind} onChange={(e) => setKind(e.target.value as WorkspaceKind)} data-testid="ws-kind">
+                <option value="container">Desktop or app (container)</option>
+                <option value="link">Link to a web address</option>
               </Select>
             </FormField>
-            <FormField
-              label="Image"
-              htmlFor="ws-image"
-              className="sm:col-span-2"
-              hint={
-                workspace
-                  ? 'Changing the image pulls it again.'
-                  : 'Reference with tag, e.g. lscr.io/linuxserver/webtop:ubuntu-xfce'
-              }
-              error={fieldError(err, 'image')}
-            >
-              <Input
-                id="ws-image"
-                required
-                spellCheck={false}
-                autoCapitalize="none"
-                className="font-mono"
-                placeholder="lscr.io/linuxserver/webtop:ubuntu-xfce"
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
-                data-testid="ws-image"
-              />
-            </FormField>
+            {isLink ? (
+              <FormField
+                label="Link URL"
+                htmlFor="ws-link-url"
+                className="sm:col-span-2"
+                hint="Opened in a new tab when users click the tile."
+                error={fieldError(err, 'link_url')}
+              >
+                <Input
+                  id="ws-link-url"
+                  type="url"
+                  required
+                  placeholder="https://intranet.example.com"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  data-testid="ws-link-url"
+                />
+              </FormField>
+            ) : (
+              <>
+                <FormField label="Family" htmlFor="ws-family" error={fieldError(err, 'family')}>
+                  <Select
+                    id="ws-family"
+                    value={family}
+                    onChange={(e) => setFamily(e.target.value as ImageFamily)}
+                    data-testid="ws-family"
+                  >
+                    <option value="webtop">Webtop (full desktop)</option>
+                    <option value="app">App (single LinuxServer Selkies app)</option>
+                    <option value="custom">Custom</option>
+                  </Select>
+                </FormField>
+                <FormField
+                  label="Image"
+                  htmlFor="ws-image"
+                  hint={
+                    workspace
+                      ? 'Changing the image pulls it again.'
+                      : 'Reference with tag, e.g. lscr.io/linuxserver/webtop:ubuntu-xfce'
+                  }
+                  error={fieldError(err, 'image')}
+                >
+                  <Input
+                    id="ws-image"
+                    required
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    className="font-mono"
+                    placeholder="lscr.io/linuxserver/webtop:ubuntu-xfce"
+                    value={image}
+                    onChange={(e) => setImage(e.target.value)}
+                    data-testid="ws-image"
+                  />
+                </FormField>
+              </>
+            )}
             <FormField
               label="Description"
               htmlFor="ws-description"
@@ -257,45 +370,49 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Resources</CardTitle>
-            <CardDescription>Limits for each session container.</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {NUMBER_FIELDS.map((f) => (
-              <FormField key={f.key} label={f.label} htmlFor={`ws-${f.key}`} hint={f.hint} error={fieldError(err, f.key)}>
-                <Input
-                  id={`ws-${f.key}`}
-                  type="number"
-                  required
-                  min={f.min}
-                  max={'max' in f ? f.max : undefined}
-                  step={f.step}
-                  value={numbers[f.key]}
-                  onChange={(e) => setNumbers((n) => ({ ...n, [f.key]: e.target.value }))}
-                  className="tabular-nums"
-                  data-testid={`ws-${f.key}`}
-                />
-              </FormField>
-            ))}
-          </CardContent>
-        </Card>
+        {!isLink && (
+          <>
+            <Card>
+              <CardHeader>
+                <CardTitle>Resources</CardTitle>
+                <CardDescription>Limits for each session container.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {NUMBER_FIELDS.map((f) => (
+                  <FormField key={f.key} label={f.label} htmlFor={`ws-${f.key}`} hint={f.hint} error={fieldError(err, f.key)}>
+                    <Input
+                      id={`ws-${f.key}`}
+                      type="number"
+                      required
+                      min={f.min}
+                      max={'max' in f ? f.max : undefined}
+                      step={f.step}
+                      value={numbers[f.key]}
+                      onChange={(e) => setNumbers((n) => ({ ...n, [f.key]: e.target.value }))}
+                      className="tabular-nums"
+                      data-testid={`ws-${f.key}`}
+                    />
+                  </FormField>
+                ))}
+              </CardContent>
+            </Card>
 
-        <GraphicsCard
-          gpu={gpu}
-          onGpu={(kind) => {
-            // A render node means nothing to NVIDIA and vice versa.
-            if (kind !== gpu) setGpuDevice('');
-            setGpu(kind);
-          }}
-          device={gpuDevice}
-          onDevice={setGpuDevice}
-          forceWayland={forceWayland}
-          onForceWayland={setForceWayland}
-          errors={{ gpu: fieldError(err, 'gpu'), gpuDevice: fieldError(err, 'gpu_device') }}
-          warnings={workspace?.compat_warnings}
-        />
+            <GraphicsCard
+              gpu={gpu}
+              onGpu={(k) => {
+                // A render node means nothing to NVIDIA and vice versa.
+                if (k !== gpu) setGpuDevice('');
+                setGpu(k);
+              }}
+              device={gpuDevice}
+              onDevice={setGpuDevice}
+              forceWayland={forceWayland}
+              onForceWayland={setForceWayland}
+              errors={{ gpu: fieldError(err, 'gpu'), gpuDevice: fieldError(err, 'gpu_device') }}
+              warnings={workspace?.compat_warnings}
+            />
+          </>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
@@ -303,19 +420,36 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
               <CardTitle>Options</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <SwitchField label="Enabled" description="Disabled workspaces are hidden from users.">
+              <SwitchField label="Enabled" description="Disabled workspaces cannot be launched.">
                 <Switch checked={enabled} onCheckedChange={setEnabled} data-testid="ws-enabled" />
               </SwitchField>
               <SwitchField
-                label="Persistent profile"
-                description="Keep each user's /config in a volume across sessions. Users can then run one session of this workspace at a time."
+                label="Hidden"
+                description="Left out of the catalog. API integrations can still launch it for users."
               >
-                <Switch
-                  checked={persistentProfile}
-                  onCheckedChange={setPersistentProfile}
-                  data-testid="ws-persistent-profile"
-                />
+                <Switch checked={hidden} onCheckedChange={setHidden} data-testid="ws-hidden" />
               </SwitchField>
+              {!isLink && (
+                <FormField
+                  label="Persistent profile"
+                  htmlFor="ws-profile-mode"
+                  hint={profileHint}
+                  error={fieldError(err, 'profile_mode')}
+                >
+                  <Select
+                    id="ws-profile-mode"
+                    value={profileMode}
+                    onChange={(e) => setProfileMode(e.target.value as ProfileMode)}
+                    data-testid="ws-profile-mode"
+                  >
+                    {PROFILE_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -333,40 +467,98 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
                 }))}
                 value={effectiveGroupIds}
                 onChange={setGroupIds}
-                emptyText={groups.isPending ? 'Loading…' : 'No groups.'}
+                emptyText={
+                  !canListGroups
+                    ? 'You need the groups.view permission to choose groups.'
+                    : groups.isPending
+                      ? 'Loading…'
+                      : 'No groups.'
+                }
                 data-testid="ws-groups"
               />
             </CardContent>
           </Card>
         </div>
 
-        <section className="flex flex-col gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">Policies</h2>
-            <p className="text-sm text-muted-foreground">
-              Values set here override group and system settings for sessions of this workspace.
-            </p>
-          </div>
-          <PolicyEditor
-            scope="workspace"
-            value={settings}
-            onChange={setSettings}
-            inherited={system.data?.values}
-            inheritedFrom="system; groups may differ"
-            warnings={workspace?.compat_warnings}
-          />
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>Banner</CardTitle>
+            <CardDescription>A message shown on the catalog tile{isLink ? '' : ' and in the session'}. Empty: no banner.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+            <FormField label="Text" htmlFor="ws-banner-text" error={fieldError(err, 'banner')}>
+              <Textarea
+                id="ws-banner-text"
+                rows={2}
+                maxLength={500}
+                value={bannerText}
+                onChange={(e) => setBannerText(e.target.value)}
+                data-testid="ws-banner-text"
+              />
+            </FormField>
+            <FormField label="Level" htmlFor="ws-banner-level">
+              <Select
+                id="ws-banner-level"
+                value={bannerLevel}
+                onChange={(e) => setBannerLevel(e.target.value as BannerLevel)}
+                data-testid="ws-banner-level"
+              >
+                <option value="info">Information</option>
+                <option value="warning">Warning</option>
+                <option value="critical">Critical</option>
+              </Select>
+            </FormField>
+            {bannerText.trim() && (
+              <BannerAlert banner={{ text: bannerText, level: bannerLevel }} className="sm:col-span-2" />
+            )}
+          </CardContent>
+        </Card>
 
-        <ErrorAlert error={err} />
-      </div>
-      <FormFooter>
-        <Button variant="outline" onClick={() => void navigate({ to: '/admin/workspaces' })}>
-          Cancel
-        </Button>
-        <Button type="submit" loading={mutation.isPending} data-testid="save">
-          {workspace ? 'Save' : 'Create workspace'}
-        </Button>
-      </FormFooter>
+        {!isLink && (
+          <>
+            <NetworksCard
+              networks={networks}
+              onNetworks={setNetworks}
+              choice={networkChoice}
+              onChoice={setNetworkChoice}
+              canList={canManage}
+            />
+            <LaunchFormBuilder value={launchForm} onChange={setLaunchForm} />
+            <ExecHooksCard value={hooks} onChange={setHooks} error={err} />
+            <RunOverrideCard value={runOverride} onChange={setRunOverride} />
+
+            <section className="flex flex-col gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">Policies</h2>
+                <p className="text-sm text-muted-foreground">
+                  Values set here override group and system settings for sessions of this workspace.
+                </p>
+              </div>
+              <PolicyEditor
+                scope="workspace"
+                value={settings}
+                onChange={setSettings}
+                inherited={system.data?.values}
+                inheritedFrom="system; groups may differ"
+                warnings={workspace?.compat_warnings}
+                disabled={!canManage}
+              />
+            </section>
+          </>
+        )}
+
+        {localError ? <ErrorAlert error={new Error(localError)} /> : <ErrorAlert error={err} />}
+      </fieldset>
+      {canManage && (
+        <FormFooter>
+          <Button variant="outline" onClick={() => void navigate({ to: '/admin/workspaces' })}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={mutation.isPending} data-testid="save">
+            {workspace ? 'Save' : isLink ? 'Create link' : 'Create workspace'}
+          </Button>
+        </FormFooter>
+      )}
     </form>
   );
 }

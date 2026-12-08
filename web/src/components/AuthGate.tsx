@@ -5,6 +5,7 @@ import { FullPageSpinner } from '@/components/ui/spinner';
 import { AuthContext } from '@/lib/auth';
 import { ForcedPasswordChangePage } from '@/pages/ForcedPasswordChangePage';
 import { LoginPage } from '@/pages/LoginPage';
+import { MfaEnrollPage } from '@/pages/MfaEnrollPage';
 import { SetupPage } from '@/pages/SetupPage';
 import { ErrorAlert } from './ErrorAlert';
 
@@ -18,7 +19,8 @@ function GateError({ error, onRetry }: { error: unknown; onRetry: () => void }) 
 
 /**
  * Decides what an unauthenticated visitor sees (setup, login, forced password
- * change) and renders `children` only for a fully signed-in user.
+ * change, forced 2FA enrolment) and renders `children` only for a fully
+ * signed-in user.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const info = useInfo();
@@ -38,5 +40,6 @@ function SignedIn({ info, children }: { info: Info; children: ReactNode }) {
   }
   if (me.data === null) return <LoginPage />;
   if (me.data.user.must_change_password) return <ForcedPasswordChangePage username={me.data.user.username} />;
+  if (me.data.mfa_enroll_required) return <MfaEnrollPage username={me.data.user.username} />;
   return <AuthContext.Provider value={{ me: me.data, info }}>{children}</AuthContext.Provider>;
 }

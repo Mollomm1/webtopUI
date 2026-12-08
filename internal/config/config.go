@@ -46,6 +46,10 @@ type Config struct {
 	SecretKey string `yaml:"secret_key" env:"WEBTOPUI_SECRET_KEY"`
 	// TrustedProxies are CIDRs whose X-Forwarded-For / -Proto headers are honored.
 	TrustedProxies []string `yaml:"trusted_proxies" env:"WEBTOPUI_TRUSTED_PROXIES"`
+	// WebhookListen is the plain-HTTP listener session containers post
+	// Selkies audit events to. It is only reached from session networks and
+	// every request carries a per-session token. Empty disables desktop audit events.
+	WebhookListen string `yaml:"webhook_listen" env:"WEBTOPUI_WEBHOOK_LISTEN"`
 
 	Routing   RoutingConfig   `yaml:"routing"`
 	TLS       TLSConfig       `yaml:"tls"`
@@ -106,6 +110,9 @@ type DockerConfig struct {
 	ContainerPrefix string `yaml:"container_prefix" env:"WEBTOPUI_CONTAINER_PREFIX"`
 	// ImageCheckInterval is how often installed images are checked for updates (0 = never).
 	ImageCheckInterval time.Duration `yaml:"image_check_interval" env:"WEBTOPUI_IMAGE_CHECK_INTERVAL"`
+	// BindMountRoots are the host directories volume mappings may bind-mount
+	// from (with templates such as /srv/home/{username}). Empty disables bind mappings.
+	BindMountRoots []string `yaml:"bind_mount_roots" env:"WEBTOPUI_BIND_MOUNT_ROOTS"`
 }
 
 type BootstrapConfig struct {
@@ -133,11 +140,12 @@ type SecurityConfig struct {
 // Default returns the built-in defaults.
 func Default() *Config {
 	return &Config{
-		Listen:    ":8080",
-		PublicURL: "http://localhost:8080",
-		DataDir:   "/data",
-		Routing:   RoutingConfig{Mode: RoutingSubdomain},
-		TLS:       TLSConfig{Mode: TLSOff},
+		Listen:        ":8080",
+		WebhookListen: ":8082",
+		PublicURL:     "http://localhost:8080",
+		DataDir:       "/data",
+		Routing:       RoutingConfig{Mode: RoutingSubdomain},
+		TLS:           TLSConfig{Mode: TLSOff},
 		Docker: DockerConfig{
 			Host:               "unix:///var/run/docker.sock",
 			SessionNetworkPool: "10.213.0.0/16",
@@ -350,6 +358,21 @@ func (c *Config) Validate() error {
 	if c.LoginIdle, err = time.ParseDuration(c.Security.LoginIdleStr); err != nil || c.LoginIdle <= 0 {
 		return fmt.Errorf("security.login_idle_timeout: invalid duration %q", c.Security.LoginIdleStr)
 	}
+	if c.WebhookListen != "" {
+		if _, p, err := net.SplitHostPort(c.WebhookListen); err != nil || p == "" {
+			return fmt.Errorf("webhook_listen must be host:port or :port, got %q", c.WebhookListen)
+		}
+		// The listeners share the manager's network namespace.
+		port := func(addr string) string { _, p, _ := net.SplitHostPort(addr); return p }
+		if wp := port(c.WebhookListen); wp == port(c.Listen) || (c.TLS.HTTPListen != "" && wp == port(c.TLS.HTTPListen)) {
+			return fmt.Errorf("webhook_listen %q uses the same port as listen or tls.http_listen", c.WebhookListen)
+		}
+	}
+	for _, r := range c.Docker.BindMountRoots {
+		if !strings.HasPrefix(r, "/") || r == "/" {
+			return fmt.Errorf("docker.bind_mount_roots: %q must be an absolute directory other than /", r)
+		}
+	}
 	if (c.Bootstrap.AdminUsername == "") != (c.Bootstrap.AdminPassword == "") {
 		return fmt.Errorf("bootstrap.admin_username and bootstrap.admin_password must be set together")
 	}
@@ -393,3 +416,12 @@ func (c *Config) SessionOrigin(sessionID string) string {
 
 // SessionPathPrefix is the path prefix of a session in path mode.
 func SessionPathPrefix(sessionID string) string { return "/s/" + sessionID + "/" }
+
+// WebhookPort is the port of WebhookListen ("" when disabled).
+func (c *Config) WebhookPort() string {
+	if c.WebhookListen == "" {
+		return ""
+	}
+	_, p, _ := net.SplitHostPort(c.WebhookListen)
+	return p
+}

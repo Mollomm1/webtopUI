@@ -95,16 +95,22 @@ test('user launches, streams, sees the lock, resumes elsewhere and deletes', asy
   const [tab] = await Promise.all([other.waitForEvent('page'), card.getByTestId('session-open-tab').click()]);
   await tab.waitForURL((u) => u.hostname === `${id}.${new URL(baseURL()).hostname}` && u.pathname === '/');
   await expectStreaming(tab, 'body');
-  // Selkies hands the stream to the newest client; the first view is told so.
-  await expect(frame.getByText(/new primary client connected/i)).toBeVisible();
+  // Since v0.2 (secure mode, ADR 0014) the second device joins beside the
+  // first instead of taking the stream from it: both keep streaming.
+  await expect(frame.getByText(/new primary client connected/i)).toHaveCount(0);
+  await expectStreaming(page, '[data-testid="session-frame"]');
   await other.close();
 
   // Delete from the embedded view.
   await page.getByTestId('session-view-delete').click();
   await page.getByTestId('confirm-delete').click();
   await page.waitForURL((u) => u.pathname === '/');
-  // Ended sessions disappear from the user's API.
-  await expect.poll(async () => (await api.get(`/api/v1/sessions/${id}`)).status(), { timeout: 60_000 }).toBe(404);
+  // Ended sessions leave the user's list; reading one says why it ended.
+  await expect
+    .poll(async () => (await (await api.get(`/api/v1/sessions/${id}`)).json()).state, { timeout: 60_000 })
+    .toBe('terminated');
+  expect((await (await api.get(`/api/v1/sessions/${id}`)).json()).end_reason).toBeTruthy();
+  expect((await (await api.get('/api/v1/sessions')).json()).map((s: { id: string }) => s.id)).not.toContain(id);
   await expect(page.locator(`[data-testid="session-card"][data-session-id="${id}"]`)).toHaveCount(0);
 
   // The session origin no longer serves anything.
@@ -157,11 +163,12 @@ test('a persistent profile is never used by two sessions at once', async ({ page
   const admin = await apiAs(ADMIN_USER, ADMIN_PASSWORD);
   const list = await (await admin.get('/api/v1/admin/workspaces')).json();
   const ws = list.find((w: { registry_id?: string; name: string }) => w.registry_id === REGISTRY_ID || w.name === WORKSPACE);
-  const hadProfile: boolean = ws.persistent_profile;
+  const hadProfile = ws.profile_mode === 'enforced';
+  const oldMode: string = ws.profile_mode;
   let sessionId: string | undefined;
   try {
     if (!hadProfile) {
-      const res = await admin.patch(`/api/v1/admin/workspaces/${ws.id}`, { data: { persistent_profile: true } });
+      const res = await admin.patch(`/api/v1/admin/workspaces/${ws.id}`, { data: { profile_mode: 'enforced' } });
       expect(res.status(), await res.text()).toBe(200);
     }
     // Earlier tests' sessions may still be shutting down with the profile mounted.
@@ -192,7 +199,7 @@ test('a persistent profile is never used by two sessions at once', async ({ page
     await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}$`));
   } finally {
     if (sessionId) await admin.delete(`/api/v1/sessions/${sessionId}`);
-    if (!hadProfile) await admin.patch(`/api/v1/admin/workspaces/${ws.id}`, { data: { persistent_profile: false } });
+    if (!hadProfile) await admin.patch(`/api/v1/admin/workspaces/${ws.id}`, { data: { profile_mode: oldMode } });
     await admin.dispose();
   }
 });

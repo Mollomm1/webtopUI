@@ -16,6 +16,7 @@ type Target struct {
 	Addr       string // ip:port inside the session network
 	AuthHeader string // injected Authorization header
 	Origin     string // the session's browser origin
+	Secure     bool   // Selkies secure mode (per-participant tokens)
 }
 
 type cachedTarget struct {
@@ -68,6 +69,7 @@ func (m *Manager) loadTarget(ctx context.Context, id string) (*Target, error) {
 		Addr:       runtime.Target(*s.ContainerIP),
 		AuthHeader: h,
 		Origin:     m.cfg.SessionOrigin(s.ID),
+		Secure:     s.Secure(),
 	}, nil
 }
 
