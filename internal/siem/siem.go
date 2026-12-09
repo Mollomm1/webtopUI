@@ -46,6 +46,7 @@ type Forwarder struct {
 
 	mu        sync.Mutex
 	host      string
+	active    func() bool
 	sinks     map[string]*sinkState
 	lastDBErr time.Time
 	wg        sync.WaitGroup
@@ -84,6 +85,22 @@ func (f *Forwarder) SetHost(h string) {
 	f.mu.Unlock()
 }
 
+// SetActive gates deliveries: with several manager replicas only the
+// leader forwards (ADR 0029), so a sink does not get every event once per
+// replica. A change of leader can repeat a batch (delivery is at least once).
+func (f *Forwarder) SetActive(fn func() bool) {
+	f.mu.Lock()
+	f.active = fn
+	f.mu.Unlock()
+}
+
+func (f *Forwarder) isActive() bool {
+	f.mu.Lock()
+	fn := f.active
+	f.mu.Unlock()
+	return fn == nil || fn()
+}
+
 func (f *Forwarder) hostName() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -109,7 +126,9 @@ func (f *Forwarder) Start(ctx context.Context) {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
 	for {
-		f.run(ctx)
+		if f.isActive() {
+			f.run(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			f.wg.Wait()

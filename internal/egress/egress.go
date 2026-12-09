@@ -100,8 +100,12 @@ type Service struct {
 	ca   *authority
 
 	mu     sync.RWMutex
-	byAddr map[netip.Addr]*session
+	byAddr map[addrKey]*session
 	byID   map[string]*session
+	// resolve finds sessions registered by another replica (HA).
+	resolve func(ctx context.Context, hostID string, addr netip.Addr) (*Registration, error)
+	misses  map[addrKey]time.Time
+	relayLn *chanListener
 
 	polMu    sync.RWMutex
 	policies map[string]*Policy
@@ -130,7 +134,8 @@ func New(cfg Config, st *store.Store, rt *runtime.Driver, keys *auth.Keys, log *
 		guard:    netGuard{blocked: cfg.Blocked, allowed: cfg.AllowedNetworks},
 		cats:     newCatCache(catCacheSize, catCacheTTL),
 		rate:     newEventLimiter(),
-		byAddr:   map[netip.Addr]*session{},
+		byAddr:   map[addrKey]*session{},
+		misses:   map[addrKey]time.Time{},
 		byID:     map[string]*session{},
 		policies: map[string]*Policy{},
 		reload:   make(chan struct{}, 1),
@@ -223,11 +228,29 @@ func (s *Service) DNSEnabled() bool { return s.dnsOn.Load() }
 
 // ---- registrations ----
 
+// LocalHost is the host id of sessions on the manager's own Docker host.
+const LocalHost = "local"
+
+// addrKey is a session address on a Docker host (hosts reuse addresses).
+type addrKey struct {
+	host string
+	addr netip.Addr
+}
+
+func keyOf(host string, a netip.Addr) addrKey {
+	if host == "" {
+		host = LocalHost
+	}
+	return addrKey{host: host, addr: a.Unmap()}
+}
+
 // Registration ties a session's source address to its policies.
 type Registration struct {
 	SessionID string
 	UserID    string
 	Username  string
+	// HostID is the session's Docker host ("" = the local one).
+	HostID    string
 	Addr      netip.Addr
 	FilterID  string
 	GatewayID string
@@ -256,13 +279,14 @@ func (s *Service) Register(r Registration) {
 		}
 		s.drop(old)
 	}
-	if old := s.byAddr[r.Addr]; old != nil {
+	if old := s.byAddr[keyOf(r.HostID, r.Addr)]; old != nil {
 		s.drop(old)
 	}
 	sess := &session{Registration: r, svc: s, conns: map[net.Conn]struct{}{}}
 	sess.tr = s.newTransport(sess)
 	s.byID[r.SessionID] = sess
-	s.byAddr[r.Addr] = sess
+	s.byAddr[keyOf(r.HostID, r.Addr)] = sess
+	delete(s.misses, keyOf(r.HostID, r.Addr))
 }
 
 // Unregister forgets a session and closes its connections.
@@ -276,16 +300,52 @@ func (s *Service) Unregister(sessionID string) {
 
 func (s *Service) drop(old *session) {
 	delete(s.byID, old.SessionID)
-	if s.byAddr[old.Addr] == old {
-		delete(s.byAddr, old.Addr)
+	if k := keyOf(old.HostID, old.Addr); s.byAddr[k] == old {
+		delete(s.byAddr, k)
 	}
 	old.close()
 }
 
-func (s *Service) sessionByAddr(a netip.Addr) *session {
+// SetResolver lets the service find sessions it was not told about (they
+// were launched by another manager replica): fn returns nil when the
+// address is no controlled session.
+func (s *Service) SetResolver(fn func(ctx context.Context, hostID string, addr netip.Addr) (*Registration, error)) {
+	s.resolve = fn
+}
+
+// missTTL caches unknown addresses so a session without a filter cannot
+// make every proxy connection hit the database.
+const missTTL = 10 * time.Second
+
+func (s *Service) sessionByAddr(a netip.Addr) *session { return s.sessionAt(LocalHost, a) }
+
+// sessionAt returns the registered session at an address of a host.
+func (s *Service) sessionAt(host string, a netip.Addr) *session {
+	k := keyOf(host, a)
+	s.mu.RLock()
+	sess := s.byAddr[k]
+	miss, missed := s.misses[k]
+	s.mu.RUnlock()
+	if sess != nil || s.resolve == nil || (missed && time.Since(miss) < missTTL) {
+		return sess
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	r, err := s.resolve(ctx, k.host, k.addr)
+	if err != nil || r == nil {
+		s.mu.Lock()
+		if len(s.misses) > 4096 {
+			s.misses = map[addrKey]time.Time{}
+		}
+		s.misses[k] = time.Now()
+		s.mu.Unlock()
+		return nil
+	}
+	r.HostID, r.Addr = k.host, k.addr
+	s.Register(*r)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.byAddr[a.Unmap()]
+	return s.byAddr[k]
 }
 
 func (ss *session) track(c net.Conn) bool {

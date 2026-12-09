@@ -28,6 +28,10 @@ web-check: ## Regenerate API types, typecheck and lint the SPA
 build: web ## Build bin/webtopui with the SPA embedded
 	CGO_ENABLED=0 $(GO) build -trimpath -tags embedui -ldflags "$(LDFLAGS)" -o bin/webtopui ./cmd/webtopui
 
+.PHONY: agent
+agent: ## Build bin/webtopui-agent (the host agent; the main binary also runs it with `agent`)
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/webtopui-agent ./cmd/webtopui-agent
+
 .PHONY: build-dev
 build-dev: ## Build bin/webtopui without the SPA (API only; use `npm run dev`)
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/webtopui ./cmd/webtopui

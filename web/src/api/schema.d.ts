@@ -581,7 +581,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop the container but keep it (owner or `sessions.manage`). */
+        /**
+         * Stop the container but keep it (owner or `sessions.manage`).
+         * @description `503` (`host_offline`): the session's Docker host is unreachable; nothing changed.
+         */
         post: operations["stopSession"];
         delete?: never;
         options?: never;
@@ -600,7 +603,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a stopped session again (owner or `sessions.manage`). */
+        /**
+         * Start a stopped session again (owner or `sessions.manage`).
+         * @description `503` (`host_offline`): the session's Docker host is unreachable; nothing changed.
+         */
         post: operations["startSession"];
         delete?: never;
         options?: never;
@@ -619,7 +625,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Freeze the container's processes (owner or `sessions.manage`). */
+        /**
+         * Freeze the container's processes (owner or `sessions.manage`).
+         * @description `503` (`host_offline`): the session's Docker host is unreachable; nothing changed.
+         */
         post: operations["pauseSession"];
         delete?: never;
         options?: never;
@@ -638,7 +647,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Unfreeze a paused session (owner or `sessions.manage`). */
+        /**
+         * Unfreeze a paused session (owner or `sessions.manage`).
+         * @description `503` (`host_offline`): the session's Docker host is unreachable; nothing changed.
+         */
         post: operations["resumeSession"];
         delete?: never;
         options?: never;
@@ -662,6 +674,11 @@ export interface paths {
          * @description Allowed for the owner and for users the session is shared with. An API
          *     key with `sessions.launch_for_user` gets a URL that opens the desktop
          *     as its owner without a dashboard login.
+         *
+         *     `409` (`not_ready`): the session is not ready. `503` (`host_offline`):
+         *     the Docker host running the session is unreachable (down, or its
+         *     agent disconnected); the session is kept and comes back when the host
+         *     reconnects.
          */
         post: operations["connectSession"];
         delete?: never;
@@ -2336,6 +2353,746 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cluster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Manager replicas, the leader, the agent endpoint and the scheduler.
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["getCluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/cluster/scheduler": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change how sessions are placed on hosts.
+         * @description Requires `hosts.manage`. Applies to every replica within seconds.
+         */
+        put: operations["updateScheduler"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Docker hosts (the manager's own and enrolled agents) with their status and load.
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["listHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/hosts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A host, its workspace images and its sessions.
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["getHost"];
+        put?: never;
+        post?: never;
+        /**
+         * Forget an agent host.
+         * @description Requires `hosts.manage`. The host must have no sessions and must be
+         *     revoked or offline (`code` = `host_connected`). The local host cannot
+         *     be deleted.
+         */
+        delete: operations["deleteHost"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a host, move it to a zone, drain or disable it, or change its labels and limits.
+         * @description Requires `hosts.manage`. A draining host keeps its sessions but gets
+         *     no new ones; a disabled host gets none and its staged sessions are
+         *     removed. Audited.
+         */
+        patch: operations["updateHost"];
+        trace?: never;
+    };
+    "/admin/hosts/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an agent's certificate and close its tunnel.
+         * @description Requires `hosts.manage`. The agent must enroll again with a new join token. Audited.
+         */
+        post: operations["revokeHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/hosts/{id}/metrics": {
+        parameters: {
+            query?: {
+                hours?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * CPU, memory, disk and session samples of a host (one per minute, kept 7 days).
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["getHostMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/join-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Join tokens that enroll new agents.
+         * @description Requires `hosts.manage`. Secrets are never shown again.
+         */
+        get: operations["listJoinTokens"];
+        put?: never;
+        /**
+         * Create a join token and the command that starts an agent with it.
+         * @description Requires `hosts.manage`. The token is shown once. Audited.
+         */
+        post: operations["createJoinToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/join-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a join token (hosts it enrolled stay).
+         * @description Requires `hosts.manage`.
+         */
+        delete: operations["deleteJoinToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Zones (groups of hosts with their own gateway origin).
+         * @description Requires `hosts.view`, `hosts.manage`, `settings.view` or `groups.view`.
+         */
+        get: operations["listZones"];
+        put?: never;
+        /**
+         * Create a zone.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        post: operations["createZone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/zones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a zone without hosts.
+         * @description Requires `hosts.manage`. The default zone and zones in use cannot be deleted (409).
+         */
+        delete: operations["deleteZone"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a zone.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        patch: operations["updateZone"];
+        trace?: never;
+    };
+    "/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Zones a user may pick at launch (when a catalog item has `zone_choice`). */
+        get: operations["listMyZones"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/staging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Staging pools (pre-warmed sessions) with their current counts.
+         * @description Requires `workspaces.view` or `hosts.view`.
+         */
+        get: operations["listStaging"];
+        put?: never;
+        /**
+         * Keep sessions of a workspace started ahead of demand.
+         * @description Requires `workspaces.manage`. Audited.
+         */
+        post: operations["createStaging"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/staging/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a staging pool; its idle staged sessions are removed.
+         * @description Requires `workspaces.manage`. Audited.
+         */
+        delete: operations["deleteStaging"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a staging pool.
+         * @description Requires `workspaces.manage`. Audited.
+         */
+        patch: operations["updateStaging"];
+        trace?: never;
+    };
+    "/admin/profile-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The S3 bucket roaming profiles are saved to.
+         * @description Requires `settings.view`. The secret key is never returned.
+         */
+        get: operations["getProfileStorage"];
+        /**
+         * Change where roaming profiles are saved.
+         * @description Requires `settings.manage`. `secret_access_key` left out keeps the stored
+         *     key; `null` or an empty string clears it. An empty bucket turns roaming
+         *     off (workspaces with `profile_storage` = `s3` then keep profiles on hosts).
+         */
+        put: operations["updateProfileStorage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/profile-storage/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write, read and delete a test object with these settings (not saved).
+         * @description Requires `settings.manage`. A left-out secret uses the stored one.
+         */
+        post: operations["testProfileStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storage provider kinds and their settings, and the OAuth redirect URI to register.
+         * @description Requires `storage.manage` or `settings.view`.
+         */
+        get: operations["listStorageKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storage providers (S3, WebDAV, Nextcloud, Google Drive, OneDrive, Dropbox).
+         * @description Requires `storage.manage` or `settings.view`.
+         */
+        get: operations["listStorageProviders"];
+        put?: never;
+        /**
+         * Create a storage provider.
+         * @description Requires `storage.manage`. Audited.
+         */
+        post: operations["createStorageProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a storage provider and its mappings.
+         * @description Requires `storage.manage`. Running sessions keep their mounts until they stop. Audited.
+         */
+        delete: operations["deleteStorageProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a storage provider. A secret left out keeps its value; an empty one clears it.
+         * @description Requires `storage.manage`. Audited.
+         */
+        patch: operations["updateStorageProvider"];
+        trace?: never;
+    };
+    "/admin/storage/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storage mappings of users, groups and workspaces.
+         * @description Requires `storage.manage` or `settings.view`.
+         */
+        get: operations["listStorageMappings"];
+        put?: never;
+        /**
+         * Mount a provider in the sessions of a user, a group or a workspace.
+         * @description Requires `storage.manage`. Audited.
+         */
+        post: operations["createStorageMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a storage mapping.
+         * @description Requires `storage.manage`. Audited.
+         */
+        delete: operations["deleteStorageMapping"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a storage mapping (provider and scope cannot change).
+         * @description Requires `storage.manage`. Audited.
+         */
+        patch: operations["updateStorageMapping"];
+        trace?: never;
+    };
+    "/admin/storage/mappings/{id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting an OAuth account (Google Drive, OneDrive, Dropbox) to a mapping.
+         * @description Requires `storage.manage` and a dashboard login. Open `auth_url`; the provider redirects back to `/storage/oauth/callback`.
+         */
+        post: operations["connectStorageMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My storage mappings, the providers I may map, and mappings my groups give me. */
+        get: operations["getMyStorage"];
+        put?: never;
+        /**
+         * Add a storage mapping to my sessions.
+         * @description Needs the `storage_user_mappings` setting; at most `storage_max_user_mappings` (409 `limit_reached`).
+         */
+        post: operations["createMyStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/storage/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one of my storage mappings. */
+        delete: operations["deleteMyStorage"];
+        options?: never;
+        head?: never;
+        /** Update one of my storage mappings. */
+        patch: operations["updateMyStorage"];
+        trace?: never;
+    };
+    "/account/storage/{id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start connecting my cloud drive account to one of my mappings. */
+        post: operations["connectMyStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where cloud drive providers redirect after consent (browser only).
+         * @description Stores the account's token on the mapping and redirects to the page
+         *     that started the flow with `storage=connected`, or `storage=error`
+         *     and `storage_error`.
+         */
+        get: operations["storageOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/autoscale/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Autoscaling provider kinds (Hetzner Cloud, Proxmox VE) and their settings.
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["listAutoscaleKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/autoscale/proxmox-template.sh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shell script that prepares a Proxmox VE VM template for autoscaling.
+         * @description Requires `hosts.view` or `hosts.manage`. Run it as root in a VM with
+         *     Docker installed (and no agent container), then convert the VM to a
+         *     template. It installs the boot script as
+         *     `/usr/local/sbin/webtopui-agent-boot` and enables
+         *     `webtopui-agent-boot.service`, which starts the agent from the boot
+         *     payload of each clone.
+         */
+        get: operations["getProxmoxTemplateScript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/autoscale/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Accounts the autoscaler creates hosts in.
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["listAutoscaleProviders"];
+        put?: never;
+        /**
+         * Add an autoscaling provider account.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        post: operations["createAutoscaleProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/autoscale/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a provider no configuration uses.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        delete: operations["deleteAutoscaleProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a provider. A secret left out keeps its value.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        patch: operations["updateAutoscaleProvider"];
+        trace?: never;
+    };
+    "/admin/autoscale/configs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Autoscaling configurations (one per zone and provider).
+         * @description Requires `hosts.view` or `hosts.manage`.
+         */
+        get: operations["listAutoscaleConfigs"];
+        put?: never;
+        /**
+         * Create an autoscaling configuration (created disabled unless `enabled` is sent).
+         * @description Requires `hosts.manage`. Audited.
+         */
+        post: operations["createAutoscaleConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/autoscale/configs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an autoscaling configuration. Hosts it created stay until removed.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        delete: operations["deleteAutoscaleConfig"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an autoscaling configuration.
+         * @description Requires `hosts.manage`. Audited.
+         */
+        patch: operations["updateAutoscaleConfig"];
+        trace?: never;
+    };
+    "/admin/autoscale/configs/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the autoscaler would do now, and the provider's instances (no changes made).
+         * @description Requires `hosts.manage`.
+         */
+        get: operations["previewAutoscale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2353,6 +3110,8 @@ export interface components {
             session_id?: string;
             /** @description Set with `code` = `mfa_required` on login */
             mfa?: components["schemas"]["MfaChallenge"];
+            /** @description Why each Docker host refused the session (`code` = `no_host`, 503); only sent to callers with `hosts.view` or `hosts.manage` */
+            rejections?: components["schemas"]["NoHostRejection"][];
         };
         /** @enum {string} */
         MfaMethod: "totp" | "webauthn" | "recovery";
@@ -2605,7 +3364,7 @@ export interface components {
             type: "bool" | "int" | "enum" | "ref";
             label: string;
             description: string;
-            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits */
+            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits, Placement, Storage */
             category: string;
             /** @description Display unit for int values, e.g. "seconds" */
             unit?: string;
@@ -2617,10 +3376,10 @@ export interface components {
             /** @description When set, 0 is allowed besides min..max and means this (e.g. "No cap") */
             zero_label?: string;
             /**
-             * @description ref settings: what the value (an id, or empty) points to: a web filter policy or an egress gateway
+             * @description ref settings: what the value (an id, or empty) points to: a web filter policy, an egress gateway or a zone
              * @enum {string}
              */
-            ref?: "web_filter" | "egress_gateway";
+            ref?: "web_filter" | "egress_gateway" | "zone";
             /** @description ref settings: what the empty value means (e.g. "No filtering") */
             none_label?: string;
             scopes: ("system" | "group" | "workspace")[];
@@ -2946,6 +3705,9 @@ export interface components {
             /** @description Docker networks sessions join (empty = the default session network) */
             networks: string[];
             network_choice: components["schemas"]["NetworkChoice"];
+            /** @description Labels a host must carry to run the workspace ("*" = the key with any value) */
+            host_labels: components["schemas"]["Labels"];
+            profile_storage: components["schemas"]["ProfileStorageKind"];
             settings: components["schemas"]["PolicyValues"];
             group_ids: string[];
             compat_warnings: components["schemas"]["CompatWarning"][];
@@ -2982,6 +3744,8 @@ export interface components {
             run_override?: components["schemas"]["RunOverride"];
             networks?: string[];
             network_choice?: components["schemas"]["NetworkChoice"];
+            host_labels?: components["schemas"]["Labels"];
+            profile_storage?: components["schemas"]["ProfileStorageKind"];
             settings?: components["schemas"]["PolicyValues"];
             group_ids?: string[];
         };
@@ -3027,6 +3791,8 @@ export interface components {
              * @description Gateway used when the user does not pick one (null: direct)
              */
             egress_default: string | null;
+            /** @description The user may pick a zone at launch (GET /zones) */
+            zone_choice: boolean;
         };
         /** @enum {string} */
         SessionState: "requested" | "pulling" | "creating" | "starting" | "ready" | "stopping" | "stopped" | "paused" | "terminating" | "terminated" | "error";
@@ -3106,6 +3872,13 @@ export interface components {
             runtime: string;
             /** @description GET /sessions/{id}/thumbnail works for this session */
             screenshot: boolean;
+            /** @description Docker host running the session (admin access only) */
+            host_id?: string;
+            /**
+             * Format: uuid
+             * @description Zone of that host (admin access only)
+             */
+            zone_id?: string | null;
             /** @description Resolved policy frozen at launch */
             policy?: components["schemas"]["PolicyValues"];
         };
@@ -3136,6 +3909,11 @@ export interface components {
              * @description Egress gateway to use, one of CatalogItem.egress_gateways (users with the egress_user_choice setting)
              */
             egress_gateway_id?: string;
+            /**
+             * Format: uuid
+             * @description Zone to run in, one of GET /zones (catalog items with zone_choice)
+             */
+            zone_id?: string;
         };
         ConnectResponse: {
             /** @description Open in a new tab or an iframe */
@@ -3249,6 +4027,27 @@ export interface components {
             created_at: string | null;
             /** @description A session currently mounts it */
             in_use: boolean;
+            /**
+             * @description host: a Docker volume on one host; s3: a roaming profile saved to the profile bucket
+             * @enum {string}
+             */
+            storage: "host" | "s3";
+            /** @description Host of the volume (s3: of the newest cached copy) */
+            host_id: string;
+            /** @description Reachable hosts that hold a copy */
+            hosts: string[];
+            /** @description Size of the last saved archive (s3) */
+            size_bytes: number;
+            /** @description Saves so far (s3) */
+            version: number;
+            /**
+             * @description State of the last save (s3)
+             * @enum {string}
+             */
+            status: "" | "ok" | "syncing" | "error";
+            error: string;
+            /** Format: date-time */
+            synced_at: string | null;
         };
         /** @enum {string} */
         MappingScope: "system" | "group" | "workspace" | "user";
@@ -3768,6 +4567,630 @@ export interface components {
             /** Format: uuid */
             workspace_id: string | null;
         };
+        /** @description Host labels, key → value. Keys: 1-64 lowercase letters, digits and . _ / - */
+        Labels: {
+            [key: string]: string;
+        };
+        SchedulerSettings: {
+            /**
+             * @description spread: the least-loaded host; binpack: fill the busiest host that fits (lets autoscaling remove empty hosts)
+             * @enum {string}
+             */
+            strategy: "spread" | "binpack";
+            /** @description Do not prefer hosts that already have the workspace image */
+            ignore_image_cache: boolean;
+        };
+        Replica: {
+            id: string;
+            hostname: string;
+            version: string;
+            /** @description Endpoint agents dial (host:port) */
+            agent_addr: string;
+            /** Format: uuid */
+            zone_id: string | null;
+            /** @description Runs the scheduler-wide loops (reaper */
+            leader: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            heartbeat_at: string;
+        };
+        ClusterInfo: {
+            /** @description The replica that answered */
+            replica_id: string;
+            /** @description The replica that answered is the leader */
+            leader: boolean;
+            replicas: components["schemas"]["Replica"][];
+            /** @description Endpoint agents dial (empty: agents are off) */
+            agent_address: string;
+            /** @description SHA-256 of the cluster CA certificate (hex) */
+            ca_fingerprint: string;
+            scheduler: components["schemas"]["SchedulerSettings"];
+        };
+        /** @enum {string} */
+        HostState: "active" | "draining" | "disabled";
+        HostGPU: {
+            /** @enum {string} */
+            kind: "dri" | "nvidia";
+            /** @description Render node (/dev/dri/renderD128) or NVIDIA index */
+            device: string;
+            /** @enum {string} */
+            vendor: "intel" | "amd" | "nvidia" | "other";
+            pci?: string;
+        };
+        /** @description Last snapshot the host sent (zero values before its first heartbeat) */
+        HostStatus: {
+            hostname: string;
+            os: string;
+            arch: string;
+            kernel: string;
+            docker_version: string;
+            cpus: number;
+            /** @description 0-1 of all CPUs */
+            cpu_usage: number;
+            load1: number;
+            mem_total: number;
+            mem_used: number;
+            /** @description Size of the filesystem of Docker's data root */
+            disk_total: number;
+            disk_used: number;
+            gpus: components["schemas"]["HostGPU"][];
+            /** @description OCI runtimes Docker offers */
+            runtimes: string[];
+            /** @description Running containers */
+            containers: number;
+            /** Format: date-time */
+            collected_at: string;
+        };
+        Host: {
+            /** @description "local" for the manager's own Docker host, h-… for agents */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "local" | "agent";
+            /** Format: uuid */
+            zone_id: string;
+            zone_name: string;
+            state: components["schemas"]["HostState"];
+            labels: components["schemas"]["Labels"];
+            /** @description 0 = no limit */
+            max_sessions: number;
+            /** @description Allocated CPU limits may reach this many times the host's CPUs (0 = no limit) */
+            cpu_overcommit: number;
+            /** @description Allocated memory limits may reach this many times the host's memory (0 = no limit) */
+            memory_overcommit: number;
+            /** @description GPU sessions per GPU (0 = no limit) */
+            sessions_per_gpu: number;
+            cert_serial: string;
+            /** Format: date-time */
+            cert_expires_at: string | null;
+            revoked: boolean;
+            status: components["schemas"]["HostStatus"];
+            /** @description Agent version */
+            version: string;
+            /** @description Address the agent connected from */
+            address: string;
+            /** Format: date-time */
+            last_seen_at: string | null;
+            /**
+             * Format: uuid
+             * @description The autoscaling configuration that created the host
+             */
+            autoscale_id: string | null;
+            provider_instance_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Sent a heartbeat recently */
+            online: boolean;
+            /** @description The replica that answered has a tunnel to the agent */
+            connected: boolean;
+            /** @description Sessions that have not ended (staged ones included) */
+            sessions: number;
+            /** @description Sum of the CPU limits of its sessions */
+            cpu_cores_allocated: number;
+            /** @description Sum of the memory limits of its sessions */
+            memory_mb_allocated: number;
+        };
+        HostInput: {
+            name?: string;
+            /** Format: uuid */
+            zone_id?: string;
+            state?: components["schemas"]["HostState"];
+            labels?: components["schemas"]["Labels"];
+            max_sessions?: number;
+            cpu_overcommit?: number;
+            memory_overcommit?: number;
+            sessions_per_gpu?: number;
+        };
+        HostImage: {
+            host_id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            digest: string;
+            /** @enum {string} */
+            status: "pulling" | "ready" | "error";
+            error: string;
+            progress: components["schemas"]["PullProgress"] | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        HostSession: {
+            id: string;
+            /** @description Empty for staged sessions */
+            username: string;
+            workspace_name: string;
+            state: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        HostDetail: {
+            host: components["schemas"]["Host"];
+            images: components["schemas"]["HostImage"][];
+            sessions: components["schemas"]["HostSession"][];
+        };
+        HostMetric: {
+            host_id: string;
+            /** Format: date-time */
+            ts: string;
+            /** @description 0-1 */
+            cpu: number;
+            mem_used: number;
+            mem_total: number;
+            disk_used: number;
+            disk_total: number;
+            sessions: number;
+        };
+        JoinToken: {
+            id: string;
+            description: string;
+            /**
+             * Format: uuid
+             * @description Zone new hosts join
+             */
+            zone_id: string;
+            labels: components["schemas"]["Labels"];
+            /** @description null = any number */
+            uses_left: number | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            autoscale_id: string | null;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
+        };
+        JoinTokenInput: {
+            description?: string;
+            /**
+             * Format: uuid
+             * @description Default: the default zone
+             */
+            zone_id?: string;
+            labels?: components["schemas"]["Labels"];
+            /** @description Left out: any number */
+            uses?: number;
+            /** @default 24 */
+            expires_in_hours: number;
+        };
+        JoinTokenCreated: {
+            id: string;
+            /** @description wtj1.<id>.<secret>.<CA fingerprint>; shown once */
+            token: string;
+            /** @description Endpoint the agent dials */
+            manager: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description docker run command that starts an agent with the token */
+            command: string;
+        };
+        /**
+         * @description Images hosts of the zone pull ahead of launches: every workspace, the workspaces in workspace_ids, or none
+         * @enum {string}
+         */
+        ZonePrepull: "all" | "selected" | "none";
+        Zone: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /** @description Origin of the zone's manager replicas, e.g. https://eu.webtop.example.com (empty: the main public URL) */
+            public_url: string;
+            /** @description Session subdomains of the zone (secure mode; empty: the host of public_url, or the main session domain without one) */
+            session_domain: string;
+            image_prepull: components["schemas"]["ZonePrepull"];
+            is_default: boolean;
+            /** @description Images pinned in the zone (image_prepull = selected) */
+            workspace_ids: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ZoneInput: {
+            name?: string;
+            description?: string;
+            public_url?: string;
+            session_domain?: string;
+            image_prepull?: components["schemas"]["ZonePrepull"];
+            /** @description true makes this the default zone (the previous default stops being it) */
+            is_default?: boolean;
+            workspace_ids?: string[];
+        };
+        ZoneChoice: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            is_default: boolean;
+        };
+        StagingConfig: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            workspace_name: string;
+            /**
+             * Format: uuid
+             * @description Zone to stage in (null: any zone)
+             */
+            zone_id: string | null;
+            /** @description Staged sessions to keep ready */
+            sessions: number;
+            /** @description Replace staged sessions older than this (0 = keep) */
+            max_age_seconds: number;
+            /** @description Language staged sessions start with (empty: image default); users whose browser asks for another one get a fresh session */
+            language: string;
+            timezone: string;
+            enabled: boolean;
+            last_error: string;
+            /** Format: date-time */
+            last_error_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Sessions starting now */
+            staging: number;
+            /** @description Sessions ready to be claimed */
+            staged: number;
+        };
+        StagingInput: {
+            /**
+             * Format: uuid
+             * @description Required on create; cannot change
+             */
+            workspace_id?: string;
+            /** Format: uuid */
+            zone_id?: string | null;
+            sessions?: number;
+            /** @description 0 or at least 300 */
+            max_age_seconds?: number;
+            language?: string;
+            timezone?: string;
+            enabled?: boolean;
+        };
+        ProfileStorage: {
+            /** @description S3 endpoint URL (empty: AWS) */
+            endpoint: string;
+            region: string;
+            /** @description Empty: roaming profiles are off */
+            bucket: string;
+            access_key_id: string;
+            secret_set: boolean;
+            /** @description Path-style URLs (MinIO */
+            path_style: boolean;
+            /** @description Key prefix (default: profiles) */
+            prefix: string;
+            /** @description Largest profile saved (default 2048); larger ones stay on their host */
+            max_size_mb: number;
+            /** @description Paths under /config left out of the archive */
+            exclude: string[];
+        };
+        ProfileStorageInput: {
+            endpoint?: string;
+            region?: string;
+            bucket?: string;
+            access_key_id?: string;
+            /** @description Left out: keep; null or empty: clear */
+            secret_access_key?: string | null;
+            path_style?: boolean;
+            prefix?: string;
+            max_size_mb?: number;
+            exclude?: string[];
+        };
+        /** @enum {string} */
+        StorageFieldType: "string" | "password" | "select" | "bool" | "textarea";
+        StorageField: {
+            key: string;
+            label: string;
+            help?: string;
+            type: components["schemas"]["StorageFieldType"];
+            required: boolean;
+            /** @description Sent in `secrets`, never returned */
+            secret: boolean;
+            default?: string;
+            options?: string[];
+        };
+        StorageKind: {
+            /** @description s3, webdav, nextcloud, gdrive, onedrive, dropbox */
+            kind: string;
+            label: string;
+            description: string;
+            rclone_type: string;
+            /** @description Set for kinds that connect an account (OAuth) */
+            oauth?: {
+                auth_url: string;
+                token_url: string;
+                scopes: string[];
+                auth_params?: {
+                    [key: string]: string;
+                };
+                pkce: boolean;
+            };
+            provider_fields: components["schemas"]["StorageField"][];
+            mapping_fields: components["schemas"]["StorageField"][];
+        };
+        StorageKinds: {
+            kinds: components["schemas"]["StorageKind"][];
+            /** @description Register this redirect URI with OAuth clients */
+            redirect_uri: string;
+        };
+        StorageProvider: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: string;
+            description: string;
+            enabled: boolean;
+            config: {
+                [key: string]: string;
+            };
+            /** @description Users may map it themselves (with the storage_user_mappings setting) */
+            user_mappable: boolean;
+            /** @description Every mapping of it is read-only */
+            read_only: boolean;
+            /** @description Folder mappings mount at by default, e.g. /config/Drive */
+            default_target: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Secret fields that hold a value */
+            secrets_set: string[];
+            mappings: number;
+        };
+        StorageProviderInput: {
+            name?: string;
+            /** @description Required on create; cannot change */
+            kind?: string;
+            description?: string;
+            enabled?: boolean;
+            config?: {
+                [key: string]: string;
+            };
+            /** @description Secret fields to set; an empty value clears one, a left-out one keeps its value */
+            secrets?: {
+                [key: string]: string;
+            };
+            user_mappable?: boolean;
+            read_only?: boolean;
+            default_target?: string;
+        };
+        /** @enum {string} */
+        StorageScope: "user" | "group" | "workspace";
+        StorageMapping: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            provider_id: string;
+            provider_name: string;
+            provider_kind: string;
+            scope: components["schemas"]["StorageScope"];
+            /** Format: uuid */
+            scope_id: string;
+            name: string;
+            /** @description Folder inside the desktop, e.g. /config/Drive; templates such as {username} are expanded */
+            target: string;
+            read_only: boolean;
+            config: {
+                [key: string]: string;
+            };
+            enabled: boolean;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            secrets_set: string[];
+            /** @description The provider connects an account (Connect button) */
+            oauth: boolean;
+            /** @description An account is connected */
+            connected: boolean;
+        };
+        StorageMappingInput: {
+            /**
+             * Format: uuid
+             * @description Required on create
+             */
+            provider_id?: string;
+            scope?: components["schemas"]["StorageScope"];
+            /** Format: uuid */
+            scope_id?: string;
+            name?: string;
+            /** @description Empty: the provider's default target, else /config/<name> */
+            target?: string;
+            read_only?: boolean;
+            config?: {
+                [key: string]: string;
+            };
+            secrets?: {
+                [key: string]: string;
+            };
+            enabled?: boolean;
+        };
+        OAuthStart: {
+            /** @description Open in the browser (same tab) */
+            auth_url: string;
+        };
+        MyStorage: {
+            /** @description The user may add storage mappings */
+            allowed: boolean;
+            max_mappings: number;
+            providers: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                kind: string;
+                kind_label: string;
+                description: string;
+                read_only: boolean;
+                default_target: string;
+                oauth: boolean;
+                fields: components["schemas"]["StorageField"][];
+            }[];
+            mappings: components["schemas"]["StorageMapping"][];
+            /** @description Mappings the user's groups give them */
+            assigned: {
+                name: string;
+                provider: string;
+                target: string;
+                read_only: boolean;
+            }[];
+        };
+        AutoscaleField: {
+            key: string;
+            label: string;
+            help?: string;
+            /** @enum {string} */
+            type: "string" | "int" | "bool" | "password" | "textarea" | "select" | "list";
+            required: boolean;
+            secret: boolean;
+            default?: unknown;
+            options?: string[];
+        };
+        AutoscaleKind: {
+            /** @enum {string} */
+            kind: "hetzner" | "proxmox";
+            label: string;
+            description: string;
+            fields: components["schemas"]["AutoscaleField"][];
+        };
+        AutoscaleProvider: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "hetzner" | "proxmox";
+            config: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            secrets_set: string[];
+        };
+        AutoscaleProviderInput: {
+            name?: string;
+            /**
+             * @description Required on create; cannot change
+             * @enum {string}
+             */
+            kind?: "hetzner" | "proxmox";
+            config?: {
+                [key: string]: unknown;
+            };
+            secrets?: {
+                [key: string]: string;
+            };
+        };
+        AutoscaleConfig: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            zone_id: string;
+            /** Format: uuid */
+            provider_id: string;
+            enabled: boolean;
+            min_hosts: number;
+            max_hosts: number;
+            /** @description Free session slots to keep in the zone */
+            standby_slots: number;
+            /** @description Sessions one new host takes */
+            slots_per_host: number;
+            /** @description How long a host stays empty before it is removed */
+            scale_down_delay_seconds: number;
+            /** @description A host whose agent has not connected by then is deleted */
+            boot_timeout_seconds: number;
+            host_labels: components["schemas"]["Labels"];
+            /** @description Empty: the manager's agent image */
+            agent_image: string;
+            name_prefix: string;
+            last_action: string;
+            /** Format: date-time */
+            last_action_at: string | null;
+            last_error: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AutoscaleConfigInput: {
+            name?: string;
+            /** Format: uuid */
+            zone_id?: string;
+            /** Format: uuid */
+            provider_id?: string;
+            enabled?: boolean;
+            min_hosts?: number;
+            max_hosts?: number;
+            standby_slots?: number;
+            slots_per_host?: number;
+            scale_down_delay_seconds?: number;
+            boot_timeout_seconds?: number;
+            host_labels?: components["schemas"]["Labels"];
+            agent_image?: string;
+            name_prefix?: string;
+        };
+        AutoscaleInstance: {
+            id: string;
+            name: string;
+            status: string;
+            ip?: string;
+            labels?: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        AutoscalePreview: {
+            ok: boolean;
+            error?: string;
+            decision?: {
+                /** @description Hosts it would create */
+                create: number;
+                /** @description Hosts it would remove */
+                remove?: string[];
+                reasons: string[];
+            };
+            instances?: components["schemas"]["AutoscaleInstance"][];
+        };
+        NoHostRejection: {
+            host_id: string;
+            name: string;
+            reason: string;
+        };
+        /**
+         * @description Where persistent profiles live: a volume on the host that ran the session (sessions return to it), or the profile bucket (roaming: restored on any host, saved on stop)
+         * @enum {string}
+         */
+        ProfileStorageKind: "host" | "s3";
     };
     responses: {
         /** @description Error */
@@ -4594,6 +6017,7 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     startSession: {
@@ -4618,6 +6042,7 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     pauseSession: {
@@ -4642,6 +6067,7 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     resumeSession: {
@@ -4666,6 +6092,7 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     connectSession: {
@@ -4690,6 +6117,7 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     keepaliveSession: {
@@ -7234,6 +8662,1167 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageJob"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterInfo"];
+                };
+            };
+            503: components["responses"]["Error"];
+        };
+    };
+    updateScheduler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulerSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulerSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    listHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"][];
+                };
+            };
+        };
+    };
+    getHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDetail"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getHostMetrics: {
+        parameters: {
+            query?: {
+                hours?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostMetric"][];
+                };
+            };
+        };
+    };
+    listJoinTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinToken"][];
+                };
+            };
+        };
+    };
+    createJoinToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinTokenInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinTokenCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteJoinToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"][];
+                };
+            };
+        };
+    };
+    createZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listMyZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneChoice"][];
+                };
+            };
+        };
+    };
+    listStaging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagingConfig"][];
+                };
+            };
+        };
+    };
+    createStaging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StagingInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagingConfig"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteStaging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateStaging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StagingInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagingConfig"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getProfileStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileStorage"];
+                };
+            };
+        };
+    };
+    updateProfileStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileStorageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileStorage"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    testProfileStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileStorageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    listStorageKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageKinds"];
+                };
+            };
+        };
+    };
+    listStorageProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageProvider"][];
+                };
+            };
+        };
+    };
+    createStorageProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageProviderInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteStorageProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateStorageProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageProviderInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listStorageMappings: {
+        parameters: {
+            query?: {
+                scope?: components["schemas"]["StorageScope"];
+                scope_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMapping"][];
+                };
+            };
+        };
+    };
+    createStorageMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageMappingInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteStorageMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateStorageMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageMappingInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    connectStorageMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStart"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getMyStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyStorage"];
+                };
+            };
+        };
+    };
+    createMyStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageMappingInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteMyStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateMyStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageMappingInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMapping"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    connectMyStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStart"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    storageOAuthCallback: {
+        parameters: {
+            query: {
+                state: string;
+                code?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            303: components["responses"]["Redirect"];
+        };
+    };
+    listAutoscaleKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleKind"][];
+                };
+            };
+        };
+    };
+    getProxmoxTemplateScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The script (served as an attachment) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/x-shellscript": string;
+                };
+            };
+        };
+    };
+    listAutoscaleProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleProvider"][];
+                };
+            };
+        };
+    };
+    createAutoscaleProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoscaleProviderInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteAutoscaleProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateAutoscaleProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoscaleProviderInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleProvider"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listAutoscaleConfigs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleConfig"][];
+                };
+            };
+        };
+    };
+    createAutoscaleConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoscaleConfigInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleConfig"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteAutoscaleConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateAutoscaleConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoscaleConfigInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscaleConfig"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    previewAutoscale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscalePreview"];
                 };
             };
             404: components["responses"]["Error"];

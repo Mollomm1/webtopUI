@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { usePolicyDefinitions, useRevokeParticipant } from '@/api/admin';
+import { useZones } from '@/api/hosts';
 import type { Session, SessionEvent, Share } from '@/api/types';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { formatPolicyValue, usePolicyRefs } from '@/components/PolicyEditor';
@@ -11,6 +12,7 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import { useCan } from '@/lib/auth';
 import { toast } from '@/lib/toast';
 import { cn, formatDateTime, formatDuration } from '@/lib/utils';
+import { HostRef, useHostNames, useHostsReadable } from '../hosts/hostUi';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -26,6 +28,9 @@ const when = (iso: string | null | undefined) => (iso ? formatDateTime(iso) : da
 
 export function SessionInfoCard({ session: s }: { session: Session }) {
   const launchValues = Object.entries(s.launch_values ?? {});
+  const hosts = useHostNames();
+  const zones = useZones(useHostsReadable().zones && !!s.zone_id);
+  const zoneName = s.zone_id ? zones.data?.find((z) => z.id === s.zone_id)?.name : undefined;
   return (
     <Card>
       <CardHeader>
@@ -47,6 +52,24 @@ export function SessionInfoCard({ session: s }: { session: Session }) {
           {s.end_reason && <Row label="End reason">{s.end_reason}</Row>}
           <Row label="Expires">{s.expires_at ? formatDateTime(s.expires_at) : 'Never'}</Row>
           <Row label="Connections">{s.connections}</Row>
+          {s.host_id !== undefined && (
+            <Row label="Host">
+              <HostRef id={s.host_id} names={hosts.names} linked={hosts.readable} />
+            </Row>
+          )}
+          {s.zone_id !== undefined && (
+            <Row label="Zone">
+              {s.zone_id ? (
+                (zoneName ?? (
+                  <code className="text-xs" title="You cannot list zones">
+                    {s.zone_id}
+                  </code>
+                ))
+              ) : (
+                dash
+              )}
+            </Row>
+          )}
           <Row label="Persistent profile">{s.persistent_profile ? 'Yes' : 'No'}</Row>
           <Row label="Network">{s.network || dash}</Row>
           <Row label="Web filter">{s.web_filtered ? 'Filtered' : 'Off'}</Row>

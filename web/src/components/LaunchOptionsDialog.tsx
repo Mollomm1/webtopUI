@@ -1,5 +1,6 @@
 import { Play } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { useMyZones } from '@/api/hosts';
 import type { LaunchExtras } from '@/api/sessions';
 import type { CatalogItem, LaunchField } from '@/api/types';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,8 @@ export function needsLaunchOptions(item: CatalogItem): boolean {
     (item.launch_form?.length ?? 0) > 0 ||
     (item.network_choice === 'user' && (item.networks?.length ?? 0) > 0) ||
     item.profile_mode === 'opt_in' ||
-    (item.egress_gateways?.length ?? 0) > 0
+    (item.egress_gateways?.length ?? 0) > 0 ||
+    item.zone_choice
   );
 }
 
@@ -83,6 +85,9 @@ function LaunchOptionsForm({
   const gateways = item.egress_gateways ?? [];
   const defaultListed = !!item.egress_default && gateways.some((g) => g.id === item.egress_default);
   const [gateway, setGateway] = useState(() => initialGateway(item));
+  const zones = useMyZones(item.zone_choice);
+  // '' = Automatic: no zone_id, the scheduler picks.
+  const [zone, setZone] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const errors = validate(fields, values);
 
@@ -95,6 +100,7 @@ function LaunchOptionsForm({
     if (networks.length > 0) extras.network = network;
     if (item.profile_mode === 'opt_in') extras.persistent_profile = keepProfile;
     if (gateways.length > 0 && gateway) extras.egress_gateway_id = gateway;
+    if (item.zone_choice && zone) extras.zone_id = zone;
     onLaunch(item, extras);
   };
 
@@ -203,6 +209,35 @@ function LaunchOptionsForm({
                 <option key={g.id} value={g.id}>
                   {g.name}
                   {g.id === item.egress_default ? ' (default)' : ''}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        )}
+        {item.zone_choice && (
+          <FormField
+            label="Location"
+            htmlFor="launch-zone"
+            hint={
+              zones.error
+                ? 'The locations could not be loaded; the session starts wherever there is room.'
+                : zone
+                  ? zones.data?.find((z) => z.id === zone)?.description || undefined
+                  : 'Wherever there is room, preferring the default location.'
+            }
+          >
+            <Select
+              id="launch-zone"
+              value={zone}
+              onChange={(e) => setZone(e.target.value)}
+              disabled={!zones.data}
+              data-testid="launch-zone"
+            >
+              <option value="">Automatic</option>
+              {(zones.data ?? []).map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.name}
+                  {z.is_default ? ' (default)' : ''}
                 </option>
               ))}
             </Select>

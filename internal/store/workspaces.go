@@ -59,7 +59,19 @@ type Workspace struct {
 	RunOverride   RunOverride   `json:"run_override"`
 	Networks      []string      `json:"networks"`
 	NetworkChoice string        `json:"network_choice"` // all | user
+
+	// HostLabels are labels (key → value) a host must carry to run the workspace.
+	HostLabels map[string]string `json:"host_labels"`
+	// ProfileStorage is where persistent profiles live: host (a volume on the
+	// host that ran the session) or s3 (roaming).
+	ProfileStorage string `json:"profile_storage"`
 }
+
+// Profile storage.
+const (
+	ProfileStorageHost = "host"
+	ProfileStorageS3   = "s3"
+)
 
 // Profile modes.
 const (
@@ -124,20 +136,21 @@ const wsCols = `w.id, w.name, w.description, w.image, w.image_digest, w.image_st
 	w.settings, w.created_at, w.updated_at,
 	coalesce((select array_agg(x.group_id::text order by x.group_id) from workspace_groups x where x.workspace_id = w.id), '{}'),
 	w.kind, w.link_url, w.hidden, w.banner, w.exec_hooks, w.launch_form, w.run_override, w.networks, w.network_choice,
-	w.runtime, w.docker_in_docker`
+	w.runtime, w.docker_in_docker, w.host_labels, w.profile_storage`
 
 func scanWorkspace(r pgx.Row) (*Workspace, error) {
 	var w Workspace
-	var progress, settings, banner, hooks, form, override []byte
+	var progress, settings, banner, hooks, form, override, labels []byte
 	err := r.Scan(&w.ID, &w.Name, &w.Description, &w.Image, &w.ImageDigest, &w.ImageStatus, &w.ImageError, &progress,
 		&w.RemoteDigest, &w.UpdateCheckedAt, &w.RegistryID, &w.Family, &w.Categories, &w.ThumbnailURL, &w.CPUCores,
 		&w.MemoryMB, &w.ShmMB, &w.PidsLimit, &w.ProfileMode, &w.GPU, &w.GPUDevice, &w.ForceWayland, &w.Enabled,
 		&settings, &w.CreatedAt, &w.UpdatedAt, &w.GroupIDs,
 		&w.Kind, &w.LinkURL, &w.Hidden, &banner, &hooks, &form, &override, &w.Networks, &w.NetworkChoice,
-		&w.Runtime, &w.DockerInDocker)
+		&w.Runtime, &w.DockerInDocker, &labels, &w.ProfileStorage)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	w.HostLabels = decodeStringMap(labels)
 	_ = json.Unmarshal(banner, &w.Banner)
 	_ = json.Unmarshal(hooks, &w.ExecHooks)
 	_ = json.Unmarshal(form, &w.LaunchForm)
@@ -236,6 +249,8 @@ type WorkspacePatch struct {
 	RunOverride    *RunOverride
 	Networks       *[]string
 	NetworkChoice  *string
+	HostLabels     *map[string]string
+	ProfileStorage *string
 }
 
 func (p *WorkspacePatch) apply(w *Workspace) {
@@ -324,6 +339,12 @@ func (p *WorkspacePatch) apply(w *Workspace) {
 	if p.Settings != nil {
 		w.Settings = *p.Settings
 	}
+	if p.HostLabels != nil {
+		w.HostLabels = *p.HostLabels
+	}
+	if p.ProfileStorage != nil {
+		w.ProfileStorage = *p.ProfileStorage
+	}
 }
 
 // NewWorkspaceDefaults are the defaults of a new workspace.
@@ -331,7 +352,7 @@ func NewWorkspaceDefaults() Workspace {
 	return Workspace{Family: "custom", Categories: []string{}, CPUCores: 2, MemoryMB: 4096, ShmMB: 1024,
 		PidsLimit: 4096, GPU: "none", Enabled: true, ImageStatus: "missing", Settings: policy.Values{},
 		ProfileMode: ProfileOff, Kind: "container", Banner: Banner{Level: "info"}, LaunchForm: []LaunchField{},
-		Networks: []string{}, NetworkChoice: "all"}
+		Networks: []string{}, NetworkChoice: "all", HostLabels: map[string]string{}, ProfileStorage: ProfileStorageHost}
 }
 
 func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspace, error) {
@@ -342,13 +363,14 @@ func (s *Store) CreateWorkspace(ctx context.Context, p WorkspacePatch) (*Workspa
 		if err := tx.QueryRow(ctx, `insert into workspaces (name, description, image, registry_id, family, categories,
 			thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland,
 			enabled, settings, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice,
-			runtime, docker_in_docker)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+			runtime, docker_in_docker, host_labels, profile_storage)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
 			returning id`,
 			w.Name, w.Description, w.Image, w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores,
 			w.MemoryMB, w.ShmMB, w.PidsLimit, w.ProfileMode, w.GPU, w.GPUDevice, w.ForceWayland, w.Enabled,
 			jsonb(w.Settings), w.Kind, w.LinkURL, w.Hidden, jsonb(w.Banner), jsonb(w.ExecHooks), jsonb(w.LaunchForm),
-			jsonb(w.RunOverride), w.Networks, w.NetworkChoice, w.Runtime, w.DockerInDocker).Scan(&id); err != nil {
+			jsonb(w.RunOverride), w.Networks, w.NetworkChoice, w.Runtime, w.DockerInDocker, jsonb(w.HostLabels),
+			w.ProfileStorage).Scan(&id); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {
@@ -381,12 +403,12 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, p WorkspacePatch
 			cpu_cores=$14, memory_mb=$15, shm_mb=$16, pids_limit=$17, profile_mode=$18, enabled=$19, settings=$20,
 			gpu=$21, gpu_device=$22, force_wayland=$23, kind=$24, link_url=$25, hidden=$26, banner=$27, exec_hooks=$28,
 			launch_form=$29, run_override=$30, networks=$31, network_choice=$32, runtime=$33, docker_in_docker=$34,
-			updated_at=now() where id=$1`,
+			host_labels=$35, profile_storage=$36, updated_at=now() where id=$1`,
 			id, w.Name, w.Description, w.Image, w.ImageDigest, w.ImageStatus, w.ImageError, progress, w.RemoteDigest,
 			w.RegistryID, w.Family, w.Categories, w.ThumbnailURL, w.CPUCores, w.MemoryMB, w.ShmMB, w.PidsLimit,
 			w.ProfileMode, w.Enabled, jsonb(w.Settings), w.GPU, w.GPUDevice, w.ForceWayland, w.Kind, w.LinkURL, w.Hidden,
 			jsonb(w.Banner), jsonb(w.ExecHooks), jsonb(w.LaunchForm), jsonb(w.RunOverride), w.Networks, w.NetworkChoice,
-			w.Runtime, w.DockerInDocker); err != nil {
+			w.Runtime, w.DockerInDocker, jsonb(w.HostLabels), w.ProfileStorage); err != nil {
 			return err
 		}
 		if p.GroupIDs != nil {

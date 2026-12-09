@@ -80,6 +80,50 @@ See [ADR 0018](adr/0018-egress-proxy-and-web-filtering.md) and
   UT1 import is about 5.8 million domains and 700 MB of database space,
   and needs about twice that while it replaces the previous import.
 
+## Cluster (scale-out)
+
+Settings of each manager replica for agents, zones and replicas. A single
+manager needs none of them. See [install.md](install.md#multiple-hosts-scale-out).
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `cluster.agent_listen` | `WEBTOPUI_CLUSTER_LISTEN` | `:8444` | Mutual-TLS endpoint agents connect to (enrollment, heartbeats, tunnel, relays). Empty turns agents off. Must not share a port with another listener. |
+| `cluster.agent_advertise` | `WEBTOPUI_CLUSTER_ADVERTISE` | public URL host + listen port | `host:port` agents dial to reach **this** replica. Join commands and autoscaled hosts get it, and agents learn every live replica's address from their heartbeat. Set it per replica. |
+| `cluster.replica_id` | `WEBTOPUI_REPLICA_ID` | generated | Name of this replica (`a-z`, `0-9`, `-`, up to 32). When empty, `r-` plus 8 random characters is generated once and kept in `data_dir/replica_id`. |
+| `cluster.zone` | `WEBTOPUI_ZONE` | *(none)* | Name or ID of the zone this replica prefers after the user's choice and the `zone` policy (ignored when that policy is strict). An unknown zone logs a warning and is ignored. |
+| `cluster.local_docker` | `WEBTOPUI_LOCAL_DOCKER` | `true` | Run sessions on this replica's own Docker daemon, registered as the host `local`. Set `false` to run sessions only on agents; replicas on different machines must. Egress gateways (gluetun) need a replica with local Docker. |
+| `cluster.local_host_name` | `WEBTOPUI_LOCAL_HOST_NAME` | manager's host name | Name of the host `local` in the console. Only used when the host is first registered. |
+| `cluster.storage_root` | `WEBTOPUI_STORAGE_ROOT` | `/run/webtopui/storage` | Where cloud storage mounts appear on the local Docker host. Absolute, at least two levels deep, on a shared mount (`/`, `/run` and `/tmp` are on systemd hosts). |
+| `cluster.agent_image` | `WEBTOPUI_AGENT_IMAGE` | `webtopui:latest` | Image that join commands and autoscaled hosts run the agent from. Every new host must be able to pull it, so push the manager image to a registry and name it here. |
+
+All replicas of an installation share the database and must have the same
+`secret_key`.
+
+## Host agent
+
+`webtopui-agent` is configured with environment variables only (no file,
+no `_FILE` forms). Start it as `webtopui agent` from the manager image, or
+as a binary named `webtopui-agent`; `-version` prints the version.
+`-healthcheck` exits 0 when a heartbeat reached the manager in the last
+2 minutes (the image's `HEALTHCHECK` uses it for agents too).
+
+| Environment | Default | Description |
+|---|---|---|
+| `WEBTOPUI_AGENT_MANAGER` | *(required to enroll)* | `host:port` of a replica's agent endpoint. After enrolling, the agent connects to every replica the manager lists and falls back to this one. |
+| `WEBTOPUI_AGENT_JOIN_TOKEN` | | Join token (`wtj1.…`), needed for the first start only. |
+| `WEBTOPUI_AGENT_NAME` | container host name | The generated join command sets it to the machine's host name. The host's name in the console (letters, digits, `.`, `_`, `-`; up to 63). An invalid name falls back to the host ID; a taken one gets `-2`, `-3`, …. |
+| `WEBTOPUI_AGENT_STATE_DIR` | `/data` | Key, certificate, CA, host ID and last manager config (files mode 0600). Keep it on a volume. |
+| `WEBTOPUI_AGENT_DOCKER_HOST` | `unix:///var/run/docker.sock` | The host's Docker Engine API. |
+| `WEBTOPUI_AGENT_STORAGE_ROOT` | `/run/webtopui/storage` | As `cluster.storage_root`, on this host. |
+| `WEBTOPUI_AGENT_SELF_CONTAINER` | auto | The agent's own container name or ID (it joins session networks for the relays). Detected automatically. |
+| `WEBTOPUI_AGENT_INSTANCE_ID` | | Cloud instance ID, reported for autoscaling. |
+| `WEBTOPUI_AGENT_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+
+The agent's relays listen inside its container on the manager's egress
+proxy, DNS and webhook ports (`egress.listen`, `egress.dns_listen`,
+`webhook_listen`), so sessions on the host use the same addresses as on the
+manager's host.
+
 ## Usage and metrics
 
 | YAML | Environment | Default | Description |
@@ -130,6 +174,11 @@ tls:
 docker:
   session_network_pool: 10.213.0.0/16
   image_check_interval: 12h
+cluster:                       # only with agents or several replicas
+  agent_advertise: m1.webtop.example.com:8444
+  replica_id: m1
+  local_docker: false
+  agent_image: registry.example.com/webtopui:0.6.0
 security:
   lockout_threshold: 10
 ```
@@ -152,7 +201,14 @@ Per-session behaviour is not configured here but in the admin console:
 - recording (on/off, retention in days, the "this session is recorded"
   notice);
 - usage limits (hours per day, week, month and in total; per user or as a
-  shared group pool), see [ADR 0022](adr/0022-usage-accounting-and-limits.md).
+  shared group pool), see [ADR 0022](adr/0022-usage-accounting-and-limits.md);
+- placement: the preferred `zone`, `zone_restrict` (no fallback to other
+  zones) and `zone_user_choice` (users pick a zone at launch); system,
+  group or workspace, see [ADR 0025](adr/0025-scheduler-zones-and-zone-gateways.md);
+- cloud storage: `storage_mappings` (mount storage mappings; on by
+  default), `storage_user_mappings` (users add their own; system or group),
+  `storage_max_user_mappings` (1–50, default 5; system or group) and
+  `storage_read_only`, see [ADR 0028](adr/0028-storage-providers-rclone-sidecars.md).
 
 The **Policies** reference in the console lists every setting with its range
 and where it may be set. A workspace setting wins over group settings; among groups the
@@ -174,7 +230,12 @@ in this file:
 - **Sign-in providers** (OIDC, SAML 2.0, LDAP/AD): *Admin → Sign-in providers*. See
   [sso.md](sso.md).
 - **Roles** (permission sets bound to groups): *Admin → Roles*. See
-  [ADR 0013](adr/0013-rbac-roles-bound-to-groups.md).
+  [ADR 0013](adr/0013-rbac-roles-bound-to-groups.md). Since 0.6, the
+  *Infrastructure* permissions are `hosts.view` (hosts, zones, replicas,
+  host metrics and images; added to the built-in *Auditor* and *Session
+  operator* roles), `hosts.manage` (enroll, drain, revoke and delete hosts;
+  zones, join tokens, the scheduler and autoscaling) and `storage.manage`
+  (storage providers and mappings).
 - **API keys**: *Admin → API keys*. See [api.md](api.md).
 - **Volume and file mappings** (system, group, workspace or user scope, with
   `{username}`, `{user_id}`, `{email}`, `{workspace_id}`, `{session_id}` and
@@ -196,8 +257,36 @@ in this file:
   [ADR 0020](adr/0020-session-recording.md).
 - **Log forwarding** (SIEM sinks: syslog RFC 5424 over UDP, TCP or TLS;
   Splunk HEC; HTTP webhook): *Admin → Log forwarding*, with `siem.manage`.
-  Delivery is at least once, so deduplicate on `type` + `id`. Syslog over UDP
+  Delivery is at least once, so deduplicate on `type` + `id`. With several
+  replicas, only the leader forwards. Syslog over UDP
   has no acknowledgement and caps messages at 8 KiB. HTTP sinks with `hmac`
   send `X-Webtopui-Signature: sha256=<hex HMAC-SHA256 of the body>`.
   `tls_skip_verify` is for testing only. See
   [ADR 0021](adr/0021-siem-forwarding.md).
+- **Hosts** (labels, zone, state, `max_sessions`, CPU and memory
+  overcommit factors, sessions per GPU), **join tokens**, **zones** (public
+  URL, session domain, image pre-pull `all`, `selected` or `none`) and the
+  **scheduler** (`spread` or `binpack`, ignore cached images):
+  *Admin → Hosts*. See [ADR 0024](adr/0024-host-agents-tunnel-and-pki.md)
+  and [ADR 0025](adr/0025-scheduler-zones-and-zone-gateways.md).
+- **Host labels** a workspace requires and its **profile storage** (`host`
+  or `s3`): the workspace's edit page.
+- **Staging pools** (sessions per workspace and zone, maximum age,
+  language, time zone): *Admin → Workspaces → Staging*. See
+  [ADR 0026](adr/0026-session-staging.md).
+- **Roaming profile storage** (S3 endpoint, region, bucket, keys,
+  path-style, key prefix `profiles`, size limit 2048 MB by default and up to
+  100 GB, excluded paths `.cache`, `.local/share/Trash`, `.config/rclone`
+  by default): *Admin → Settings → Roaming profiles*. *Test* checks the
+  bucket. See [ADR 0027](adr/0027-roaming-profiles-in-s3.md).
+- **Storage providers and mappings** (S3, WebDAV, Nextcloud, Google Drive,
+  OneDrive, Dropbox; user, group or workspace scope; read-only): *Admin →
+  Storage*, and users' own under *Account → Storage*. OAuth apps need
+  `<public URL>/api/v1/storage/oauth/callback` as redirect URI (one URI for
+  both; the flow returns to *Admin → Storage* or *Account → Storage*,
+  wherever it started). See
+  [ADR 0028](adr/0028-storage-providers-rclone-sidecars.md).
+- **Autoscaling** (Hetzner Cloud and Proxmox VE providers; per zone the
+  minimum and maximum hosts, standby slots, slots per host, scale-down
+  delay, boot timeout, labels, agent image, name prefix): *Admin → Hosts →
+  Autoscaling*. See [ADR 0030](adr/0030-autoscaling-providers.md).

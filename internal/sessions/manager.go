@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -20,7 +19,9 @@ import (
 	"time"
 
 	"webtopui/internal/auth"
+	"webtopui/internal/cluster"
 	"webtopui/internal/config"
+	"webtopui/internal/docker"
 	"webtopui/internal/egress"
 	"webtopui/internal/policy"
 	"webtopui/internal/recordings"
@@ -73,7 +74,8 @@ type Manager struct {
 	Tracker *Tracker
 	streams Streams
 	rules   MappingRules
-	hc      *http.Client // Selkies API calls
+	cl      *cluster.Cluster // Docker hosts (nil = only rt)
+	tr      transports       // HTTP to session containers, per host
 
 	mu       sync.Mutex
 	launches map[string]context.CancelFunc // session id → cancel
@@ -83,32 +85,34 @@ type Manager struct {
 	cache    map[string]cachedTarget
 	hooks    *rateGate // audit webhook rate limit
 
-	egress    *egress.Service      // web filtering and egress gateways (nil = off)
-	recs      *recordings.Store    // recording storage (nil = recording unavailable)
-	recording map[string]*recState // session id → current segment
-	cuHTTP    *http.Client         // Selkies computer-use API (recording, screenshots)
-	thumbMu   sync.Mutex
-	thumbs    map[string]*thumb
-	thumbSem  chan struct{}
-	jobs      imageJobs
+	egress   *egress.Service   // web filtering and egress gateways (nil = off)
+	recs     *recordings.Store // recording storage (nil = recording unavailable)
+	prof     profileStore      // roaming profile storage
+	thumbMu  sync.Mutex
+	thumbs   map[string]*thumb
+	thumbSem chan struct{}
+	jobs     imageJobs
+	staging  stagingState
+	zones    zoneCache
+	started  chan struct{} // closed when Start returns (cluster takeover waits for it)
 
 	wg   sync.WaitGroup
 	ctx  context.Context
 	stop context.CancelFunc
 }
 
+// NewManager creates the session manager. rt is the manager's own Docker
+// host (nil when it runs sessions only on agents, see SetCluster).
 func NewManager(cfg *config.Config, st *store.Store, rt *runtime.Driver, keys *auth.Keys, log *slog.Logger) *Manager {
 	ctx, stop := context.WithCancel(context.Background())
 	return &Manager{
 		cfg: cfg, st: st, rt: rt, keys: keys, log: log, Tracker: NewTracker(), streams: nopStreams{},
 		rules:    MappingRules{BindRoots: cfg.Docker.BindMountRoots, ReservedVolumePrefix: cfg.Docker.ContainerPrefix + "-profile-"},
-		hc:       &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}},
 		launches: map[string]context.CancelFunc{}, ending: map[string]bool{}, busy: map[string]bool{},
 		pulls: map[string]context.CancelFunc{}, cache: map[string]cachedTarget{}, hooks: newRateGate(20, 200),
-		recording: map[string]*recState{}, thumbs: map[string]*thumb{}, thumbSem: make(chan struct{}, 4),
-		jobs:   imageJobs{jobs: map[string]*ImageJob{}},
-		cuHTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}},
-		ctx:    ctx, stop: stop,
+		thumbs: map[string]*thumb{}, thumbSem: make(chan struct{}, 4),
+		jobs: imageJobs{jobs: map[string]*ImageJob{}},
+		ctx:  ctx, stop: stop,
 	}
 }
 
@@ -121,33 +125,77 @@ func (m *Manager) SetRecordings(r *recordings.Store) { m.recs = r }
 // SetStreams connects the gateway (set once at start).
 func (m *Manager) SetStreams(s Streams) { m.streams = s }
 
-// Runtime exposes the driver.
-func (m *Manager) Runtime() *runtime.Driver { return m.rt }
-
 // Rules are the deployment's mapping limits.
 func (m *Manager) Rules() MappingRules { return m.rules }
 
-// Start reconciles with Docker, resumes interrupted pulls and starts the background loops.
+// Start reconciles with Docker, resumes interrupted pulls and starts the
+// background loops. With several replicas, the loops that act on every
+// session (reaper, usage, recordings, reconcile, staging) run on the leader.
 func (m *Manager) Start(ctx context.Context) error {
 	if err := m.Reconcile(ctx, true); err != nil {
-		return fmt.Errorf("reconcile: %w", err)
+		if m.cl == nil {
+			return fmt.Errorf("reconcile: %w", err)
+		}
+		m.log.Warn("reconcile", "err", err)
 	}
 	if err := m.st.SyncAllUsage(ctx); err != nil {
 		m.log.Warn("usage accounting repair", "err", err)
 	}
 	m.registerEgressAll(ctx)
 	m.recoverRecordings(ctx)
-	pulling, err := m.st.WorkspacesWithStatus(ctx, "pulling")
-	if err != nil {
-		return err
+	if m.cl == nil {
+		m.takeover(ctx)
 	}
-	for _, w := range pulling {
-		m.log.Info("resuming interrupted image pull", "workspace", w.Name, "image", w.Image)
-		_ = m.st.SetImageStatus(ctx, w.ID, "missing", nil, nil)
-		if _, err := m.PullWorkspace(ctx, w.ID); err != nil {
-			m.log.Warn("resume pull", "workspace", w.Name, "err", err)
+	m.loop(10*time.Second, m.leaderOnly(m.reap))
+	m.loop(30*time.Second, m.flushActivity)
+	m.loop(time.Minute, m.leaderOnly(m.enforceUsage))
+	if m.recs != nil {
+		m.loop(recordingCheckEvery, m.leaderOnly(m.watchRecordings))
+		m.loop(10*time.Minute, m.leaderOnly(m.expireRecordings))
+	}
+	m.loop(5*time.Minute, func(ctx context.Context) {
+		if err := m.Reconcile(ctx, false); err != nil {
+			m.log.Warn("periodic reconcile", "err", err)
+		}
+	})
+	if m.cfg.Docker.ImageCheckInterval > 0 {
+		m.loop(m.cfg.Docker.ImageCheckInterval, m.leaderOnly(m.checkAllUpdates))
+	}
+	m.loop(stagingEvery, m.leaderOnly(func(ctx context.Context) {
+		m.staging.mu.Lock()
+		defer m.staging.mu.Unlock()
+		m.maintainStaging(ctx)
+	}))
+	if m.cl != nil {
+		m.loop(presenceEvery, m.publishPresence)
+		m.cl.OnAgentUp(func(hostID string) {
+			ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+			defer cancel()
+			if err := m.ReconcileHost(ctx, hostID); err != nil {
+				m.log.Warn("reconcile host", "host", hostID, "err", err)
+			}
+			m.registerEgressHost(ctx, hostID)
+		})
+		m.cl.Bus().Handle("sessions", m.onBus)
+		m.cl.Bus().Handle(cluster.MsgResync, func(cluster.Message) {
+			m.forgetProfileStorage()
+			m.zones.forget()
+		})
+		close(m.started)
+	}
+	return nil
+}
+
+// takeover is what a leader does once: at start without a cluster, or when
+// a replica becomes the leader (the previous one may have died mid-launch
+// or mid-pull).
+func (m *Manager) takeover(ctx context.Context) {
+	if m.cl != nil {
+		if err := m.Reconcile(ctx, true); err != nil {
+			m.log.Warn("leader reconcile", "err", err)
 		}
 	}
+	m.resumePulls(ctx)
 	// Shares may have expired while the manager was down: re-send every
 	// running session's token table.
 	if ready, err := m.st.SessionsInStates(ctx, store.StateReady); err == nil {
@@ -157,22 +205,30 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 		}
 	}
-	m.loop(10*time.Second, m.reap)
-	m.loop(30*time.Second, m.flushActivity)
-	m.loop(time.Minute, m.enforceUsage)
-	if m.recs != nil {
-		m.loop(recordingCheckEvery, m.watchRecordings)
-		m.loop(10*time.Minute, m.expireRecordings)
-	}
-	m.loop(5*time.Minute, func(ctx context.Context) {
-		if err := m.Reconcile(ctx, false); err != nil {
-			m.log.Warn("periodic reconcile", "err", err)
+}
+
+// leaderOnly runs fn only on the leader replica.
+func (m *Manager) leaderOnly(fn func(ctx context.Context)) func(ctx context.Context) {
+	return func(ctx context.Context) {
+		if m.leader() {
+			fn(ctx)
 		}
-	})
-	if m.cfg.Docker.ImageCheckInterval > 0 {
-		m.loop(m.cfg.Docker.ImageCheckInterval, m.checkAllUpdates)
 	}
-	return nil
+}
+
+// resumePulls restarts image pulls interrupted by a restart.
+func (m *Manager) resumePulls(ctx context.Context) {
+	pulling, err := m.st.WorkspacesWithStatus(ctx, "pulling")
+	if err != nil {
+		return
+	}
+	for _, w := range pulling {
+		m.log.Info("resuming interrupted image pull", "workspace", w.Name, "image", w.Image)
+		_ = m.st.SetImageStatus(ctx, w.ID, "missing", nil, nil)
+		if _, err := m.PullWorkspace(ctx, w.ID); err != nil {
+			m.log.Warn("resume pull", "workspace", w.Name, "err", err)
+		}
+	}
 }
 
 // Shutdown stops background loops and waits for them (launches are cancelled;
@@ -256,6 +312,8 @@ type LaunchRequest struct {
 	// EgressGatewayID picks a user-selectable egress gateway (with the
 	// egress_user_choice setting); "" = the policy's gateway.
 	EgressGatewayID string
+	// ZoneID picks a zone (with the zone_user_choice setting); "" = the policy's.
+	ZoneID string
 }
 
 // Launch validates and records a new session, then builds it in the background.
@@ -341,6 +399,30 @@ func (m *Manager) Launch(ctx context.Context, req LaunchRequest) (*store.Session
 		return nil, errors.New("session recording is not available on this server")
 	}
 
+	var profileVolume string
+	switch ws.ProfileMode {
+	case store.ProfileEnforced:
+		profileVolume = runtime.ProfileVolume(m.cfg.Docker.ContainerPrefix, req.User.ID, ws.ID)
+	case store.ProfileOptIn:
+		if req.PersistentProfile != nil && *req.PersistentProfile {
+			profileVolume = runtime.ProfileVolume(m.cfg.Docker.ContainerPrefix, req.User.ID, ws.ID)
+		}
+	}
+	if req.ZoneID != "" && !r.Bool(policy.ZoneUserChoice) {
+		return nil, &LaunchError{Fields: map[string]string{"zone_id": "you may not choose a zone"}}
+	}
+
+	// A pre-warmed session, when one is compatible (ADR 0026).
+	if profileVolume == "" {
+		if s, err := m.claimStaged(ctx, req, ws, r, network, values, pool.GroupID); err != nil || s != nil {
+			return s, err
+		}
+	}
+
+	hostID, zoneID, err := m.placement(ctx, ws, r, req.User.ID, req.ZoneID, profileVolume)
+	if err != nil {
+		return nil, err
+	}
 	id := auth.RandomID(16)
 	secret := auth.RandomToken(24)
 	master, owner := auth.RandomToken(32), auth.RandomToken(32)
@@ -372,26 +454,32 @@ func (m *Manager) Launch(ctx context.Context, req LaunchRequest) (*store.Session
 		EgressGatewayID:  gatewayID,
 		Recording:        r.Bool(policy.Recording),
 		UsagePool:        pool.GroupID,
-	}
-	switch ws.ProfileMode {
-	case store.ProfileEnforced:
-		sess.ProfileVolume = m.rt.ProfileVolumeName(sess.UserID, ws.ID)
-	case store.ProfileOptIn:
-		if req.PersistentProfile != nil && *req.PersistentProfile {
-			sess.ProfileVolume = m.rt.ProfileVolumeName(sess.UserID, ws.ID)
-		}
+		ProfileVolume:    profileVolume,
+		HostID:           hostID,
+		ZoneID:           zoneID,
+		OwnerReplica:     m.replicaID(),
 	}
 	if err := m.st.CreateSession(ctx, sess, r.Int(policy.MaxSessionsPerUser), sess.ProfileVolume != ""); err != nil {
 		return nil, err
 	}
+	if profileVolume != "" {
+		if err := m.recordProfile(ctx, sess, ws); err != nil {
+			m.log.Warn("profile record", "session", id, "err", err)
+		}
+	}
 	m.event(id, "created", req.Actor, map[string]any{"workspace": ws.Name, "ip": req.ClientIP,
-		"persistent_profile": sess.ProfileVolume != ""})
+		"persistent_profile": sess.ProfileVolume != "", "host": hostID})
+	m.startBuild(sess, ws, req.User, r, secret, master)
+	return sess, nil
+}
 
+// startBuild builds a recorded session in the background.
+func (m *Manager) startBuild(sess *store.Session, ws *store.Workspace, user *store.User, r policy.Resolved, secret, master string) {
+	id := sess.ID
 	lctx, cancel := context.WithTimeout(m.ctx, launchTimeout)
 	m.mu.Lock()
 	m.launches[id] = cancel
 	m.mu.Unlock()
-	user := req.User
 	m.goBackground(func() {
 		defer func() {
 			cancel()
@@ -401,7 +489,25 @@ func (m *Manager) Launch(ctx context.Context, req LaunchRequest) (*store.Session
 		}()
 		m.build(lctx, sess, ws, user, r, secret, master)
 	})
-	return sess, nil
+}
+
+// recordProfile notes where a new session's persistent profile lives.
+func (m *Manager) recordProfile(ctx context.Context, sess *store.Session, ws *store.Workspace) error {
+	p, err := m.st.GetProfile(ctx, sess.UserID, ws.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if m.roamingOn(ctx, ws) {
+		if p == nil {
+			return m.st.TouchProfile(ctx, sess.UserID, ws.ID, store.ProfileStorageS3, "")
+		}
+		if p.Storage != store.ProfileStorageS3 {
+			// The workspace moved to S3: the host volume is the only copy.
+			return m.st.TouchProfile(ctx, sess.UserID, ws.ID, store.ProfileStorageS3, p.HostID)
+		}
+		return nil
+	}
+	return m.st.TouchProfile(ctx, sess.UserID, ws.ID, store.ProfileStorageHost, sess.HostID)
 }
 
 func contains(xs []string, x string) bool {
@@ -456,10 +562,18 @@ func LaunchFormValues(form []store.LaunchField, in map[string]string) (map[strin
 	return out, errs
 }
 
+// build creates a session's network and container on its host and waits
+// for the desktop. user is nil for a staged session (ADR 0026), which is
+// built without anything user-specific and parked in state staged.
 func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Workspace, user *store.User, r policy.Resolved,
 	secret, master string) {
-	log := m.log.With("session", sess.ID, "user", sess.Username, "workspace", ws.Name)
+	staged := user == nil
+	log := m.log.With("session", sess.ID, "workspace", ws.Name, "host", sess.HostID)
+	if !staged {
+		log = log.With("user", sess.Username)
+	}
 	start := time.Now()
+	drv, derr := m.sdriver(sess)
 	fail := func(step string, err error) {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return // terminated while launching; Terminate cleans up
@@ -468,54 +582,84 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		log.Warn("launch failed", "step", step, "err", err)
 		cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		if staged {
+			if sess.StagingConfigID != nil {
+				_ = m.st.SetStagingError(cctx, *sess.StagingConfigID, msg)
+			}
+			m.dropStaged(cctx, sess, "error")
+			return
+		}
 		if changed, _ := m.st.SetState(cctx, sess.ID, store.StateError, &msg, store.LaunchStates...); changed {
 			m.event(sess.ID, "error", System, map[string]any{"step": step, "error": err.Error()})
-			if cur, err := m.st.GetSession(cctx, sess.ID); err == nil {
-				_ = m.rt.Remove(cctx, deref(cur.ContainerID), deref(cur.NetworkID))
+			if cur, err := m.st.GetSession(cctx, sess.ID); err == nil && drv != nil {
+				_ = drv.Remove(cctx, deref(cur.ContainerID), deref(cur.NetworkID))
 			}
 		}
 	}
+	if derr != nil {
+		fail("host", derr)
+		return
+	}
 	step := func(state string) bool {
-		changed, err := m.st.SetState(ctx, sess.ID, state, nil, store.LaunchStates...)
+		from := store.LaunchStates
+		if staged {
+			state, from = store.StateStaging, []string{store.StateStaging}
+		}
+		changed, err := m.st.SetState(ctx, sess.ID, state, nil, from...)
 		return err == nil && changed
 	}
 
-	ref, err := m.rt.PinnedRef(ctx, ws.Image, deref(ws.ImageDigest))
+	ref, err := drv.PinnedRef(ctx, ws.Image, deref(ws.ImageDigest))
 	if err != nil {
-		// The pinned image was removed from the host: pull it by digest.
+		// The pinned image is not on the host: pull it by digest.
 		if !step(store.StatePulling) {
 			return
 		}
 		repo := strings.SplitN(sess.Image, "@", 2)[0]
 		pinned := repo + "@" + deref(ws.ImageDigest)
-		if _, perr := m.rt.Pull(ctx, pinned, time.Second, nil); perr != nil {
+		if _, perr := drv.Pull(ctx, pinned, time.Second, nil); perr != nil {
 			fail("pull", perr)
 			return
 		}
 		ref = pinned
+		if m.cl != nil {
+			m.cl.InvalidateImages(drv.HostID())
+		}
 	}
 	if !step(store.StateCreating) {
 		return
 	}
-	vars := TemplateVars{Username: user.Username, UserID: user.ID, Email: user.Email, WorkspaceID: ws.ID,
-		SessionID: sess.ID, Attributes: user.Attributes}
-	maps, err := m.st.MappingsFor(ctx, user.ID, ws.ID)
-	if err != nil {
-		fail("mappings", err)
-		return
-	}
-	mounts, files, err := m.rules.Render(maps, vars)
-	if err != nil {
-		fail("mappings", err)
-		return
-	}
-	if r.Bool(policy.Watermark) {
-		png, err := WatermarkPNG(user.Username, sess.LaunchIP, sess.CreatedAt)
+	vars := TemplateVars{WorkspaceID: ws.ID, SessionID: sess.ID}
+	var mounts []docker.Mount
+	var files []runtime.File
+	var plan []*storageMount
+	if !staged {
+		vars = TemplateVars{Username: user.Username, UserID: user.ID, Email: user.Email, WorkspaceID: ws.ID,
+			SessionID: sess.ID, Attributes: user.Attributes}
+		maps, err := m.st.MappingsFor(ctx, user.ID, ws.ID)
 		if err != nil {
-			fail("watermark", err)
+			fail("mappings", err)
 			return
 		}
-		files = append(files, runtime.File{Path: policy.WatermarkPath, Content: png, Mode: 0o644})
+		mounts, files, err = m.rules.Render(maps, vars)
+		if err != nil {
+			fail("mappings", err)
+			return
+		}
+		if r.Bool(policy.Watermark) {
+			png, err := WatermarkPNG(user.Username, sess.LaunchIP, sess.CreatedAt)
+			if err != nil {
+				fail("watermark", err)
+				return
+			}
+			files = append(files, runtime.File{Path: policy.WatermarkPath, Content: png, Mode: 0o644})
+		}
+		plan, err = m.storagePlan(ctx, drv, sess, user, ws, r, vars)
+		if err != nil {
+			fail("storage", err)
+			return
+		}
+		mounts = append(mounts, sessionMounts(plan)...)
 	}
 	if sess.Recording {
 		files = append(files, recordingFiles()...)
@@ -529,26 +673,26 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 	}
 	controlled := egressControlled(sess)
 	if controlled {
-		if err := m.checkEgressNetworks(ctx, extra); err != nil {
+		if err := m.checkEgressNetworks(ctx, drv, extra); err != nil {
 			fail("egress", err)
 			return
 		}
 	}
-	netID, err := m.rt.CreateNetwork(ctx, sess.ID, !r.Bool(policy.InternetAccess) || controlled)
+	netID, err := drv.CreateNetwork(ctx, sess.ID, !r.Bool(policy.InternetAccess) || controlled)
 	if err != nil {
 		fail("network", err)
 		return
 	}
 	_ = m.st.SetSessionContainer(ctx, sess.ID, nil, &netID, nil)
 
-	env, err := m.containerEnv(ctx, sess, ws, user, r, secret, master, netID)
+	env, err := m.containerEnv(ctx, drv, sess, ws, user, r, secret, master, netID)
 	if err != nil {
 		fail("environment", err)
 		return
 	}
 	dns := ws.RunOverride.DNS
 	if controlled {
-		plan, err := m.egressPlan(ctx, sess, netID)
+		plan, err := m.egressPlan(ctx, drv, sess, netID)
 		if err != nil {
 			fail("egress", err)
 			return
@@ -558,6 +702,13 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		}
 		dns = plan.DNS
 		files = append(files, plan.Files...)
+	}
+	var beforeStart func(ctx context.Context, dc *docker.Client, containerID string) error
+	if !staged && sess.ProfileVolume != "" && m.roamingOn(ctx, ws) {
+		if beforeStart, err = m.prepareProfile(ctx, drv, sess); err != nil {
+			fail("profile", err)
+			return
+		}
 	}
 	ro := ws.RunOverride
 	spec := runtime.Spec{
@@ -583,11 +734,12 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		ExtraHosts:      ro.ExtraHosts,
 		Tmpfs:           ro.Tmpfs,
 		Runtime:         ws.Runtime,
+		BeforeStart:     beforeStart,
 	}
 	if !step(store.StateStarting) {
 		return
 	}
-	inst, err := m.rt.CreateContainer(ctx, spec, netID)
+	inst, err := drv.CreateContainer(ctx, spec, netID)
 	if inst != nil && inst.ContainerID != "" {
 		ip := inst.IP
 		var ipp *string
@@ -602,12 +754,27 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 	}
 	sess.ContainerID, sess.ContainerIP = &inst.ContainerID, &inst.IP
 	m.registerEgress(sess)
-	if err := m.waitReady(ctx, sess, inst.ContainerID, inst.IP, secret); err != nil {
+	if len(plan) > 0 {
+		m.startStorage(ctx, drv, sess, plan)
+	}
+	if err := m.waitReady(ctx, drv, sess, inst.ContainerID, inst.IP, secret); err != nil {
 		fail("ready", err)
 		return
 	}
 	if err := m.provision(ctx, sess); err != nil {
 		fail("tokens", err)
+		return
+	}
+	took := time.Since(start).Round(100 * time.Millisecond)
+	if staged {
+		if ok, err := m.st.MarkStaged(ctx, sess.ID); err != nil || !ok {
+			return
+		}
+		if sess.StagingConfigID != nil {
+			_ = m.st.SetStagingError(ctx, *sess.StagingConfigID, "")
+		}
+		m.event(sess.ID, "staged", System, map[string]any{"took_ms": took.Milliseconds(), "host": sess.HostID})
+		log.Info("session staged", "took", took, "ip", inst.IP)
 		return
 	}
 	m.runLaunchHooks(ctx, sess, ws, user)
@@ -620,16 +787,15 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 	if ok, err := m.st.MarkReady(ctx, sess.ID); err != nil || !ok {
 		return
 	}
-	took := time.Since(start).Round(100 * time.Millisecond)
 	m.event(sess.ID, "ready", System, map[string]any{"took_ms": took.Milliseconds()})
 	log.Info("session ready", "took", took, "ip", inst.IP)
 }
 
 // waitReady polls the desktop until it answers.
-func (m *Manager) waitReady(ctx context.Context, sess *store.Session, containerID, ip, secret string) error {
+func (m *Manager) waitReady(ctx context.Context, drv *runtime.Driver, sess *store.Session, containerID, ip, secret string) error {
 	rctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
-	if err := m.rt.WaitReady(rctx, containerID, ip, m.basePath(sess.ID), SessionUser, secret); err != nil {
+	if err := drv.WaitReady(rctx, containerID, ip, m.basePath(sess.ID), SessionUser, secret); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			err = fmt.Errorf("desktop did not answer within %s", readyTimeout)
 		}
@@ -671,8 +837,8 @@ func ValidEnvName(k string) bool { return envNameRe.MatchString(k) }
 
 // containerEnv merges, in increasing precedence: the run override's env,
 // launch form answers, then policy env, graphics and per-session values.
-func (m *Manager) containerEnv(ctx context.Context, sess *store.Session, ws *store.Workspace, user *store.User,
-	r policy.Resolved, secret, master, netID string) (map[string]string, error) {
+func (m *Manager) containerEnv(ctx context.Context, drv *runtime.Driver, sess *store.Session, ws *store.Workspace,
+	user *store.User, r policy.Resolved, secret, master, netID string) (map[string]string, error) {
 	env := map[string]string{}
 	for k, v := range ws.RunOverride.Env {
 		if !ReservedEnv(k) {
@@ -702,9 +868,11 @@ func (m *Manager) containerEnv(ctx context.Context, sess *store.Session, ws *sto
 	if sess.Recording {
 		env["PIXELFLUX_RECORD_DIR"] = RecordDir
 	}
-	env["WEBTOPUI_USER"] = user.Username
+	if user != nil {
+		env["WEBTOPUI_USER"] = user.Username
+	}
 	env["SELKIES_MASTER_TOKEN"] = master
-	env["SELKIES_ALLOWED_ORIGINS"] = m.cfg.SessionOrigin(sess.ID)
+	env["SELKIES_ALLOWED_ORIGINS"] = m.SessionOrigin(ctx, sess)
 	env["SELKIES_FRAME_ANCESTORS"] = "'self'," + m.cfg.PublicOrigin()
 	if m.cfg.Routing.Mode == config.RoutingPath {
 		env["SUBFOLDER"] = config.SessionPathPrefix(sess.ID)
@@ -716,7 +884,7 @@ func (m *Manager) containerEnv(ctx context.Context, sess *store.Session, ws *sto
 		env["LC_ALL"] = sess.Language
 	}
 	if port := m.cfg.WebhookPort(); port != "" {
-		addr, err := m.rt.ManagerAddr(ctx, netID)
+		addr, err := drv.ManagerAddr(ctx, netID)
 		if err != nil {
 			m.log.Warn("desktop audit events disabled for session: manager address unknown", "session", sess.ID, "err", err)
 		} else {

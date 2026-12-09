@@ -13,6 +13,10 @@ import (
 
 // Session states (PLAN §6.3).
 const (
+	// StateStaging and StateStaged are pre-warmed sessions without a user
+	// (being built, and ready to be handed out).
+	StateStaging     = "staging"
+	StateStaged      = "staged"
 	StateRequested   = "requested"
 	StatePulling     = "pulling"
 	StateCreating    = "creating"
@@ -99,6 +103,19 @@ type Session struct {
 	// UsagePool is what the session's running time counts against for usage
 	// limits: "" (its user) or a group id (a shared group pool).
 	UsagePool string
+
+	// HostID is the Docker host running the session; ZoneID its zone.
+	HostID string
+	ZoneID *string
+	// OwnerReplica is the manager replica running an in-flight launch.
+	OwnerReplica string
+	// Staging: the staging config that built the session, what it was built
+	// for, and when it became staged.
+	StagingConfigID    *string
+	StagingFingerprint string
+	StagedAt           *time.Time
+	// IdleCutMs is the Unix ms of the last idle disconnect.
+	IdleCutMs int64
 }
 
 // Secure reports whether the session runs in Selkies secure mode (Phase 2+).
@@ -131,12 +148,13 @@ func (s *Session) ExpiresAt(connected bool) *time.Time {
 	return t
 }
 
-const sessCols = `s.id, s.user_id, coalesce(u.username, ''), s.workspace_id, s.workspace_name, s.thumbnail_url, s.state,
+const sessCols = `s.id, coalesce(s.user_id::text, ''), coalesce(u.username, ''), s.workspace_id, s.workspace_name, s.thumbnail_url, s.state,
 	s.error, s.image, s.container_id, s.network_id, s.container_ip, s.auth_user, s.auth_secret_enc, s.resolved_policy,
 	s.language, s.timezone, s.keepalive_seconds, s.time_limit_seconds, s.created_at, s.ready_at, s.last_activity_at,
 	s.ended_at, s.end_reason, s.master_token_enc, s.owner_token_enc, s.launch_ip, s.profile_volume, s.network,
 	s.launch_values, s.banner, s.hooks_done, s.paused_at, s.stopped_at, s.runtime, s.web_filter_id::text,
-	s.egress_gateway_id::text, s.recording, s.usage_pool`
+	s.egress_gateway_id::text, s.recording, s.usage_pool, s.host_id, s.zone_id::text, s.owner_replica,
+	s.staging_config_id::text, s.staging_fingerprint, s.staged_at, s.idle_cut_ms`
 
 const sessFrom = ` from sessions s left join users u on u.id = s.user_id`
 
@@ -148,7 +166,8 @@ func scanSession(r pgx.Row) (*Session, error) {
 		&s.Language, &s.Timezone, &s.KeepaliveSeconds, &s.TimeLimitSeconds, &s.CreatedAt, &s.ReadyAt,
 		&s.LastActivityAt, &s.EndedAt, &s.EndReason, &s.MasterTokenEnc, &s.OwnerTokenEnc, &s.LaunchIP, &s.ProfileVolume,
 		&s.Network, &lv, &banner, &s.HooksDone, &s.PausedAt, &s.StoppedAt, &s.Runtime, &s.WebFilterID,
-		&s.EgressGatewayID, &s.Recording, &s.UsagePool)
+		&s.EgressGatewayID, &s.Recording, &s.UsagePool, &s.HostID, &s.ZoneID, &s.OwnerReplica, &s.StagingConfigID,
+		&s.StagingFingerprint, &s.StagedAt, &s.IdleCutMs)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -211,14 +230,16 @@ func (s *Store) CreateSession(ctx context.Context, sess *Session, max int, exclu
 		return tx.QueryRow(ctx, `insert into sessions (id, user_id, workspace_id, workspace_name, thumbnail_url, state,
 			image, auth_user, auth_secret_enc, resolved_policy, language, timezone, keepalive_seconds, time_limit_seconds,
 			master_token_enc, owner_token_enc, launch_ip, profile_volume, network, launch_values, banner,
-			runtime, web_filter_id, egress_gateway_id, recording, usage_pool)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+			runtime, web_filter_id, egress_gateway_id, recording, usage_pool, host_id, zone_id, owner_replica)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
+			$27,$28,$29)
 			returning created_at, last_activity_at`,
 			sess.ID, sess.UserID, sess.WorkspaceID, sess.WorkspaceName, sess.ThumbnailURL, sess.State, sess.Image,
 			sess.AuthUser, sess.AuthSecretEnc, jsonb(sess.ResolvedPolicy), sess.Language, sess.Timezone,
 			sess.KeepaliveSeconds, sess.TimeLimitSeconds, sess.MasterTokenEnc, sess.OwnerTokenEnc, sess.LaunchIP,
 			sess.ProfileVolume, sess.Network, jsonb(lv), jsonb(sess.Banner), sess.Runtime, sess.WebFilterID,
-			sess.EgressGatewayID, sess.Recording, sess.UsagePool).Scan(&sess.CreatedAt, &sess.LastActivityAt)
+			sess.EgressGatewayID, sess.Recording, sess.UsagePool, hostOrLocal(sess.HostID), sess.ZoneID,
+			sess.OwnerReplica).Scan(&sess.CreatedAt, &sess.LastActivityAt)
 	}))
 }
 
@@ -231,8 +252,14 @@ func (s *Store) ListUserSessions(ctx context.Context, userID string) ([]*Session
 	return s.querySessions(ctx, `where s.user_id=$1 and s.state <> 'terminated' order by s.created_at`, userID)
 }
 
-// ListLiveSessions lists every session that has not ended.
+// ListLiveSessions lists every user session that has not ended (staged
+// sessions are not listed).
 func (s *Store) ListLiveSessions(ctx context.Context) ([]*Session, error) {
+	return s.querySessions(ctx, `where s.state <> 'terminated' and s.user_id is not null order by s.created_at`)
+}
+
+// ListAllLiveSessions lists every session that has not ended, staged ones included.
+func (s *Store) ListAllLiveSessions(ctx context.Context) ([]*Session, error) {
 	return s.querySessions(ctx, `where s.state <> 'terminated' order by s.created_at`)
 }
 
@@ -345,4 +372,38 @@ func (s *Store) ProfileInUse(ctx context.Context, volume string) (bool, error) {
 	err := s.pool.QueryRow(ctx, `select exists(select 1 from sessions where profile_volume=$1 and state = any($2))`,
 		volume, profileStates).Scan(&ok)
 	return ok, mapErr(err)
+}
+
+func hostOrLocal(id string) string {
+	if id == "" {
+		return LocalHostID
+	}
+	return id
+}
+
+// LocalHostID is the host id of the manager's own Docker daemon.
+const LocalHostID = "local"
+
+// SetSessionHost records where a session is placed.
+func (s *Store) SetSessionHost(ctx context.Context, id, hostID string, zoneID *string) error {
+	_, err := s.pool.Exec(ctx, `update sessions set host_id=$2, zone_id=$3 where id=$1`, id, hostID, zoneID)
+	return err
+}
+
+// SetIdleCut records an idle disconnect (Unix ms).
+func (s *Store) SetIdleCut(ctx context.Context, id string, ms int64) error {
+	_, err := s.pool.Exec(ctx, `update sessions set idle_cut_ms=greatest(idle_cut_ms, $2) where id=$1`, id, ms)
+	return err
+}
+
+// SessionByHostAddr finds the running session with a container address on a host.
+func (s *Store) SessionByHostAddr(ctx context.Context, hostID, ip string) (*Session, error) {
+	return scanSession(s.pool.QueryRow(ctx, `select `+sessCols+sessFrom+` where s.host_id=$1 and s.container_ip=$2
+		and s.state = any($3) order by s.created_at desc limit 1`, hostID, ip,
+		append(append([]string{StateStaging, StateStaged}, RunningStates...), StateTerminating)))
+}
+
+// HostSessions lists live sessions (including staged ones) on a host.
+func (s *Store) HostSessions(ctx context.Context, hostID string) ([]*Session, error) {
+	return s.querySessions(ctx, `where s.host_id=$1 and s.state <> 'terminated' order by s.created_at`, hostID)
 }

@@ -9,6 +9,7 @@ import { Select } from '@/components/ui/select';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCan } from '@/lib/auth';
+import { HostsCard } from './dashboard/HostsCard';
 import { LaunchesChart, LaunchesTable } from './dashboard/LaunchesChart';
 
 const RANGES = [7, 14, 30, 90];
@@ -127,6 +128,8 @@ function DashboardBody({ stats, days }: { stats: Stats; days: number }) {
           </CardContent>
         </Card>
       </div>
+
+      {(can('hosts.view') || can('hosts.manage')) && <HostsCard />}
     </div>
   );
 }

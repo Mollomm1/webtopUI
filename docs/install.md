@@ -1,4 +1,4 @@
-# Installing webtopUI (single host)
+# Installing webtopUI
 
 webtopUI runs as one manager container next to PostgreSQL. The manager creates
 a container per desktop session on the same Docker host, puts each one on its
@@ -9,6 +9,9 @@ publishes a port.
 browser ──HTTPS──▶ webtopUI manager ──private network per session──▶ webtop / app container
                    (dashboard, API, gateway)
 ```
+
+This guide starts with one host. To add Docker hosts or run several
+managers, see [Multiple hosts](#multiple-hosts-scale-out).
 
 ## Requirements
 
@@ -211,6 +214,22 @@ one has shut down. Turning the option off does not delete the volumes.
 Users can reset their own profile in **Account → Profiles**, and admins can
 reset anyone's (`users.manage`).
 
+A volume lives on one Docker host, so with [several hosts](#multiple-hosts-scale-out)
+a user's sessions of that workspace always start on the host that has it.
+Set the workspace's *Profile storage* to *S3* to make profiles roam instead:
+when a session stops or ends, `/config` is saved as
+`<prefix>/<user id>/<workspace id>.tar.gz` in the bucket configured in
+**Admin → Settings → Roaming profiles**, and restored on whichever host the
+next session lands. The volume on the last host is reused as is when the
+session lands there again. Paths such as `.cache` are left out (the list is
+editable), and profiles over the size limit (default 2048 MB) are not
+saved; the last saved copy stays. Saving stops the desktop first, so
+stopping and ending sessions take as long as the upload. When an upload
+fails (S3 unreachable, profile too large), the session still ends and the
+user's next session starts on the host that kept the volume, until an
+upload succeeds. Until a bucket is configured, *S3* workspaces keep
+profiles on the host.
+
 ## GPU acceleration and Wayland
 
 By default sessions render and encode video on the CPU. Each workspace's
@@ -226,7 +245,8 @@ launched afterwards.
 
 On a host with several GPUs, list them with `ls -l /dev/dri/by-path`
 (Intel/AMD) or `nvidia-smi -L` (NVIDIA) and set the workspace's *GPU device*.
-Sessions share a GPU; there is no per-GPU session limit yet.
+Sessions share a GPU. To limit how many sessions use each GPU of a host,
+set *Sessions per GPU* on the host (**Admin → Hosts**).
 
 **Force Wayland** runs the desktop on Selkies' own Wayland compositor instead of
 X11 (Xvfb), with Xwayland for X11 applications (`PIXELFLUX_WAYLAND=true`). With
@@ -346,13 +366,253 @@ Every playback and download is in the audit log.
   A recorder that was stopped is restarted and the interruption is
   audited. A session whose recording cannot run is paused.
 
+## Multiple hosts (scale-out)
+
+From 0.6, sessions can run on more Docker hosts than the manager's own, and
+several managers can serve the same installation. Nothing changes until you
+add a host: the manager's own Docker daemon is the host `local` in the zone
+`Default`.
+
+```
+browser ──HTTPS──▶ load balancer ──▶ manager replicas ◀──mutual TLS (outbound)── webtopui-agent on each Docker host
+                                     (API, gateway)                              ──▶ session containers
+```
+
+Each extra Docker host runs **`webtopui-agent`**, the manager image started
+with the `agent` argument. The agent dials out to every manager replica
+on the agent port (TCP **8444**) with mutual TLS, so the host needs no
+inbound ports. The manager drives the host's Docker through the agent, which
+only allows what webtopUI itself does; streams, the egress proxy, DNS and
+webhooks are relayed through the same connection. See
+[ADR 0024](adr/0024-host-agents-tunnel-and-pki.md).
+
+### Adding a Docker host
+
+1. **Open the agent port.** The compose file publishes port 8444 on
+   loopback only. Set `WEBTOPUI_AGENT_BIND` (for example `0.0.0.0` or the
+   address the hosts reach) and allow TCP 8444 from the hosts in your
+   firewall. Agents dial `WEBTOPUI_CLUSTER_ADVERTISE`, which defaults to the
+   public URL's host name and port 8444. Set it when agents reach the
+   manager by another name or port, for example
+   `WEBTOPUI_CLUSTER_ADVERTISE=10.0.0.10:8444`.
+2. **Make the image pullable.** New hosts run the agent from
+   `WEBTOPUI_AGENT_IMAGE` (default `webtopui:latest`, which only exists
+   where you built it). Push the manager image to a registry the hosts can
+   pull from and set `WEBTOPUI_AGENT_IMAGE=registry.example.com/webtopui:0.6.0`.
+   Workspace images must be pullable by every host too; images built
+   locally on the manager's host, and images created from sessions without
+   a registry, are not.
+3. **Create a join token**: **Admin → Hosts → Join tokens**. Choose the zone
+   and labels the new hosts get, how many hosts may use the token (empty:
+   unlimited until it expires) and its lifetime (default 24 hours). The
+   token and a ready-made command are shown once.
+4. **Run the agent** on the new host (Linux with Docker; 28 or newer
+   recommended):
+
+   ```sh
+   docker run -d --name webtopui-agent --restart unless-stopped \
+     -v /var/run/docker.sock:/var/run/docker.sock -v webtopui-agent:/data \
+     -e WEBTOPUI_AGENT_MANAGER=webtop.example.com:8444 \
+     -e WEBTOPUI_AGENT_JOIN_TOKEN=wtj1.… \
+     -e WEBTOPUI_AGENT_NAME="$(hostname)" \
+     registry.example.com/webtopui:0.6.0 agent
+   ```
+
+   The agent enrolls, keeps its key and certificate in the `webtopui-agent`
+   volume, and needs no token after that, restarts included. The token
+   carries the fingerprint of the cluster's CA, so the agent refuses a
+   manager that presents another CA. `WEBTOPUI_AGENT_NAME` is the host's
+   name in the console, here the machine's host name; without it, it is the
+   agent container's host name, which is its container ID unless you pass
+   `--hostname`. The agent image has a health check: it reports unhealthy
+   when no heartbeat reached the manager in the last 2 minutes. The other
+   agent settings are in [configuration.md](configuration.md#host-agent).
+5. The host appears under **Admin → Hosts** with its CPUs, memory, disk,
+   GPUs, Docker version and runtimes. On its page you can set labels, the
+   zone, `max_sessions`, CPU and memory overcommit, and sessions per GPU.
+
+The host must reach the registries of the workspace images. Image
+pre-pull keeps them on every host of a zone (see below); a host without the
+image pulls it on the first launch. GPUs and sandboxed runtimes are set up
+on each host as for a single host ([GPU](#gpu-acceleration-and-wayland),
+[runtimes](#sandboxed-runtimes-gvisor-sysbox)); the scheduler only sends a
+workspace to hosts that have what it asks for.
+
+### Placing sessions
+
+The scheduler picks a host for each launch. It skips hosts that are
+offline, draining, disabled, outside a strict zone, missing a label the
+workspace requires (*Host labels* on the workspace), without the GPU or
+runtime the workspace needs, full, or overcommitted. Among the rest it
+prefers the preferred zone, then a host that already has the image, then
+the least loaded (**spread**, default) or the most loaded (**bin-pack**)
+host. Switch the strategy under **Admin → Hosts**. When no host fits, the
+launch fails with every host's reason. See
+[ADR 0025](adr/0025-scheduler-zones-and-zone-gateways.md).
+
+- **Drain** a host before maintenance: running sessions continue, new ones
+  go elsewhere. **Disable** also removes its staged sessions.
+- **Revoke** a host to cut it off: its certificate is refused and its
+  tunnels close. **Delete** forgets a revoked or disconnected host once it
+  has no sessions; its containers and volumes on the machine stay.
+- A host is **offline** after 60 s without a heartbeat. Its sessions are
+  kept so that a host that only rebooted gives them back. Connecting to one
+  answers `503 host_offline` and an open tab says the server is
+  unreachable. When the agent comes back, sessions whose container is gone
+  or stopped are marked as errors and cleaned up.
+
+### Zones
+
+Zones group hosts, for example by site or region. **Admin → Hosts → Zones**
+manages them. Every host belongs to one; join tokens without a zone put
+new hosts in the default zone.
+
+- **Preference.** The `zone` policy key (system, group or workspace) sets
+  the preferred zone. `zone_restrict` makes it strict (no fallback to other
+  zones). `zone_user_choice` lets users pick a zone in the launch dialog.
+  A replica with `WEBTOPUI_ZONE` prefers its own zone when nothing else
+  says otherwise.
+- **Image pre-pull.** Each zone pulls the images of `all` enabled
+  workspaces (default), only the `selected` ones, or `none`, on every host
+  of the zone whose labels match. The leader checks every 10 minutes and
+  when a host connects.
+- **Zone gateways.** A zone may have its own public URL and session domain,
+  served by a manager replica near its hosts. Its sessions' links then use
+  that address. The session domain defaults to the host of the zone's
+  public URL, as the main one does. Give it DNS and a certificate like the main address (in
+  subdomain mode, the wildcard of its session domain), and point it at a
+  replica of the same installation.
+
+### Sessions on agents only
+
+To keep the manager's machine free of desktops, set
+`WEBTOPUI_LOCAL_DOCKER=false`. The manager then runs sessions only on agent
+hosts and does not use the Docker socket. On an installation that ran
+sessions locally before, drain the host `local` first and wait for its
+sessions to end. Once it shows as offline you can delete it on its page;
+persistent profiles kept on its volumes start over on another host (their
+volumes stay on the machine). Egress gateways (VPN) need a replica with local Docker; see
+below.
+
+### Several manager replicas
+
+Run two or more managers against the same PostgreSQL database behind a
+load balancer. They elect a leader for the periodic work (reaping, usage
+limits, staging, pre-pulls, autoscaling); every replica serves users and
+accepts agents. See
+[ADR 0029](adr/0029-ha-manager-replicas-and-leader-election.md).
+
+- **Same secret key and database.** Set the same `WEBTOPUI_SECRET_KEY` on
+  every replica (copy `secret.key` from the first one's data volume). It
+  signs logins and seals the cluster CA and stored secrets; a replica with
+  another key refuses to start.
+- **Own identity.** Give each replica a distinct `WEBTOPUI_REPLICA_ID`
+  (`m1`, `m2`, …; otherwise one is generated and kept in its data volume)
+  and its own `WEBTOPUI_CLUSTER_ADVERTISE`, the address agents reach
+  **that** replica at. Agents connect to every replica.
+- **Local Docker off** on replicas that run on different machines
+  (`WEBTOPUI_LOCAL_DOCKER=false`), and run an agent on every Docker host
+  instead. Every replica would otherwise call its own daemon `local`.
+- **TLS.** Terminate TLS at the load balancer and run the managers with
+  `WEBTOPUI_TLS_MODE=off` ([behind a reverse proxy](#behind-a-reverse-proxy)),
+  or give every replica the same certificate (`manual`). `selfsigned` and
+  `acme` keep their state per replica.
+- **Load balancer.** Check `/healthz` (answers `ok` while the process runs;
+  `/readyz` also checks the database), pass WebSocket upgrades, and retry
+  a failed connection on another replica. HAProxy:
+
+  ```haproxy
+  backend webtopui
+      balance roundrobin
+      option httpchk GET /healthz
+      option redispatch
+      retries 2
+      timeout tunnel 1d
+      server m1 10.0.0.11:8443 check   # each replica's WEBTOPUI_PORT
+      server m2 10.0.0.12:8443 check
+  ```
+
+  No sticky sessions are needed: logins, connect links and share tokens
+  work on every replica.
+- PostgreSQL is the remaining single point; make it highly available with
+  its own tools.
+
+### Staging, roaming profiles and cloud storage
+
+- **Staging** keeps sessions of a workspace started ahead of demand
+  (**Admin → Workspaces → Staging**). A launch that would build the same
+  container takes one over and is ready in well under a second. Sessions
+  with a persistent profile, recording, watermark, or volume, file or
+  storage mappings are never staged. See
+  [ADR 0026](adr/0026-session-staging.md).
+- **Roaming profiles** keep persistent profiles in S3 so they follow users
+  between hosts. Configure the bucket in **Admin → Settings → Roaming
+  profiles**, then set *Profile storage* to *S3* on the workspace. See
+  [Persistent profiles](#persistent-profiles) and
+  [ADR 0027](adr/0027-roaming-profiles-in-s3.md).
+- **Cloud storage** mounts S3, WebDAV, Nextcloud, Google Drive, OneDrive or
+  Dropbox in desktops through an rclone container per mapping
+  (**Admin → Storage**; users map their own under **Account → Storage**
+  when allowed). The mounts appear under `/run/webtopui/storage` on the
+  session's host, which must be a shared mount (it is on systemd hosts;
+  check with `findmnt -o TARGET,PROPAGATION /run`). For Google Drive,
+  OneDrive and Dropbox, register an OAuth app with
+  `<public URL>/api/v1/storage/oauth/callback` as redirect URI. See
+  [ADR 0028](adr/0028-storage-providers-rclone-sidecars.md).
+
+### Autoscaling
+
+**Admin → Hosts → Autoscaling** creates and removes hosts in a zone on
+Hetzner Cloud or Proxmox VE: a provider holds the credentials, an
+autoscale config sets the minimum and maximum hosts, the free session slots
+to keep, and how long a host must be empty before removal. New hosts get a
+single-use join token. *Preview* shows what the autoscaler would do now.
+See [ADR 0030](adr/0030-autoscaling-providers.md).
+
+- **Hetzner Cloud**: a project API token with read and write access.
+  Servers are set up with cloud-init, which installs Docker when the image
+  lacks it (default image `ubuntu-24.04`) and starts the agent.
+- **Proxmox VE**: an API token with `VM.Clone`, `VM.Allocate`,
+  `VM.Config.*`, `VM.PowerMgmt`, `VM.Audit` and `Datastore.AllocateSpace`,
+  and a VM template with Docker installed and the webtopUI boot script
+  enabled as a systemd unit (`webtopui-agent-boot.service`, running
+  `/usr/local/sbin/webtopui-agent-boot`). To make the template, download
+  *Template script* on **Admin → Hosts → Autoscaling** (or
+  `GET /api/v1/admin/autoscale/proxmox-template.sh`), run it as root in a
+  VM with Docker, then shut the VM down and convert it to a template.
+  webtopUI passes the agent's
+  settings in the clone's SMBIOS serial number (base64 JSON with the
+  manager address `m`, join token `t`, image `i` and environment `e`); the
+  script reads `/sys/class/dmi/id/product_serial`, writes
+  `/etc/webtopui-agent.env` (mode 0600) and starts the agent container
+  with it. The template must not already contain an agent container.
+- The agent image (`WEBTOPUI_AGENT_IMAGE` or the config's own) must be
+  pullable by the new machines.
+
+### What stays on the manager's host
+
+- **Egress gateways** (VPN) run as gluetun containers on a replica's own
+  Docker host, so they need a replica with local Docker. Sessions on other
+  hosts reach them through the relays.
+- **Images created from sessions** stay on the session's host. Push them to
+  a registry (an option of *Create image*) before other hosts can run them.
+- **Staged sessions have no user** when they start: their container has
+  no `WEBTOPUI_USER`. Scripts that need the user's name belong in the
+  workspace's *assign* hook.
+
 ## Backups
 
 - PostgreSQL: `docker compose exec db pg_dump -U webtopui webtopui > webtopui.sql`
 - The `webtopui-data` volume: `secret.key` (signs logins and encrypts session
   credentials), `tls/`, `acme/`
 - Profile volumes (`docker volume ls --filter label=webtopui.kind=profile`)
+  on every Docker host; roaming profiles are in their S3 bucket
 - Recordings on the data volume (`/data/recordings`), when not stored in S3
+- Agent hosts: nothing besides profile volumes. An agent that loses its
+  `webtopui-agent` volume enrolls again with a new join token.
+
+The cluster CA, join tokens and every stored secret are in the database,
+sealed with the secret key: back up both together.
 
 ## Browsing from the Docker host itself
 
@@ -379,6 +639,13 @@ docker compose down -v      # manager, database and their volumes
 docker rm -f $(docker ps -aq --filter label=webtopui.managed=true)
 docker network rm $(docker network ls -q --filter label=webtopui.managed=true)
 docker volume rm $(docker volume ls -q --filter label=webtopui.managed=true)   # profiles
+```
+
+On every agent host, remove the agent first, then run the last three
+commands there as well:
+
+```sh
+docker rm -f webtopui-agent && docker volume rm webtopui-agent
 ```
 
 See also: [configuration.md](configuration.md) for every setting, and

@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { usePolicyDefinitions } from '@/api/admin';
+import { useZones } from '@/api/hosts';
 import { useEgressGateways, useWebFilters } from '@/api/network';
 import type { CompatWarning, PolicyDefinition, PolicyScope, PolicyValue, PolicyValues } from '@/api/types';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import { useCan } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { ErrorAlert } from './ErrorAlert';
 
@@ -43,23 +45,30 @@ export interface RefOption {
 }
 
 export interface PolicyRefs {
-  /** Choices per `ref` kind (web_filter, egress_gateway). */
+  /** Choices per `ref` kind (web_filter, egress_gateway, zone). */
   options: Record<string, RefOption[] | undefined>;
   /** Id → name across every kind, for display. */
   names: Map<string, string>;
 }
 
-/** Web filters and egress gateways that `ref` settings among `defs` point to. */
+/** Web filters, egress gateways and zones that `ref` settings among `defs` point to. */
 export function usePolicyRefs(defs: PolicyDefinition[] | undefined, enabled = true): PolicyRefs {
+  const can = useCan();
   const kinds = new Set((defs ?? []).filter((d) => d.type === 'ref' && d.ref).map((d) => d.ref));
   const filters = useWebFilters(enabled && kinds.has('web_filter'));
   const gateways = useEgressGateways({ enabled: enabled && kinds.has('egress_gateway') });
+  // GET /admin/zones is open to these permissions only; others see raw ids.
+  const canListZones = can('hosts.view') || can('hosts.manage') || can('settings.view') || can('groups.view');
+  const zones = useZones(enabled && canListZones && kinds.has('zone'));
   const options: PolicyRefs['options'] = {
     web_filter: filters.data
       ?.map((f) => ({ id: f.id, name: f.name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     egress_gateway: gateways.data
       ?.map((g) => ({ id: g.id, name: g.name, note: g.enabled ? undefined : 'disabled' }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    zone: zones.data
+      ?.map((z) => ({ id: z.id, name: z.name, note: z.is_default ? 'default' : undefined }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
   const names = new Map<string, string>();

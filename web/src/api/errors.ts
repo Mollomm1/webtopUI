@@ -1,4 +1,4 @@
-import type { MfaChallenge } from './types';
+import type { MfaChallenge, NoHostRejection } from './types';
 
 /** Error thrown for every non-2xx API response (and for network failures, status 0). */
 export class ApiError extends Error {
@@ -9,6 +9,8 @@ export class ApiError extends Error {
   readonly sessionId?: string;
   /** Second-factor challenge, for `mfa_required` on login. */
   readonly mfa?: MfaChallenge;
+  /** Why each Docker host refused a launch, for `no_host`. */
+  readonly rejections?: NoHostRejection[];
   /** False when the server sent no `{error}` body and `message` is a generic fallback. */
   readonly fromServer: boolean;
 
@@ -20,6 +22,7 @@ export class ApiError extends Error {
     fromServer = true,
     sessionId?: string,
     mfa?: MfaChallenge,
+    rejections?: NoHostRejection[],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -29,6 +32,7 @@ export class ApiError extends Error {
     this.fromServer = fromServer;
     this.sessionId = sessionId;
     this.mfa = mfa;
+    this.rejections = rejections;
   }
 }
 
@@ -40,13 +44,23 @@ function isErrorBody(
   fields?: Record<string, string>;
   session_id?: string;
   mfa?: MfaChallenge;
+  rejections?: NoHostRejection[];
 } {
   return typeof v === 'object' && v !== null && typeof (v as { error?: unknown }).error === 'string';
 }
 
 export function toApiError(response: Response, body: unknown): ApiError {
   if (isErrorBody(body)) {
-    return new ApiError(response.status, body.error, body.code, body.fields, true, body.session_id, body.mfa);
+    return new ApiError(
+      response.status,
+      body.error,
+      body.code,
+      body.fields,
+      true,
+      body.session_id,
+      body.mfa,
+      Array.isArray(body.rejections) ? body.rejections : undefined,
+    );
   }
   const fallback =
     response.status === 401

@@ -209,6 +209,8 @@ func TestUsageAndRecordingsIntegration(t *testing.T) {
 		t.Errorf("metrics = %+v", m)
 	}
 
+	// Leave no running session (or open span) for the next test run.
+	defer func() { _ = st.MarkTerminated(context.Background(), s1, "test") }()
 	must(st.MarkTerminated(ctx, s2, "test"))
 	must(pool.QueryRow(ctx, `select count(*) from session_usage where session_id=$1 and ended_at is null`, s2).Scan(&open))
 	if open != 0 {

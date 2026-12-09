@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,13 +14,18 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"webtopui/internal/agent"
+	"webtopui/internal/agentproto"
 	"webtopui/internal/api"
 	"webtopui/internal/auth"
 	"webtopui/internal/catalog"
+	"webtopui/internal/cluster"
 	"webtopui/internal/config"
 	"webtopui/internal/db"
 	"webtopui/internal/docker"
@@ -38,6 +44,14 @@ import (
 var version = "dev"
 
 func main() {
+	// "webtopui agent" (or a binary named webtopui-agent) runs the Docker
+	// host agent (ADR 0024); autoscaled hosts start the image this way.
+	if filepath.Base(os.Args[0]) == "webtopui-agent" {
+		os.Exit(agent.Main(version, os.Args[1:]))
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "agent" || os.Args[1] == "webtopui-agent") {
+		os.Exit(agent.Main(version, os.Args[2:]))
+	}
 	configPath := flag.String("config", envOr("WEBTOPUI_CONFIG", "/etc/webtopui/config.yaml"), "config file (optional)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	healthcheck := flag.Bool("healthcheck", false, "probe /healthz of a running manager and exit (for container health checks)")
@@ -105,31 +119,76 @@ func run(configPath string) error {
 	defer pool.Close()
 	st := store.New(pool)
 
-	dc, err := docker.New(ctx, cfg.Docker.Host)
-	if err != nil {
-		return err
-	}
-	if info, err := dc.Info(ctx); err == nil {
-		log.Info("docker connected", "version", info.ServerVersion, "api", dc.APIVersion(), "os", info.OperatingSystem,
-			"cpus", info.NCPU, "memory_gib", info.MemTotal>>30)
-	}
-	rt, err := runtime.New(ctx, dc, runtime.Options{
+	rtOpts := runtime.Options{
 		InstanceID:      cfg.Docker.InstanceID,
 		ContainerPrefix: cfg.Docker.ContainerPrefix,
 		Pool:            cfg.SessionPool,
 		SubnetBits:      cfg.Docker.SessionSubnetBits,
-		SelfContainer:   cfg.Docker.SelfContainer,
-	}, log)
-	if err != nil {
-		return err
+		HostID:          store.LocalHostID,
+	}
+	// The manager's own Docker host runs sessions unless turned off (a
+	// replica that only manages agents).
+	var rt *runtime.Driver
+	if cfg.Cluster.LocalDocker {
+		dc, err := docker.New(ctx, cfg.Docker.Host)
+		if err != nil {
+			return err
+		}
+		if info, err := dc.Info(ctx); err == nil {
+			log.Info("docker connected", "version", info.ServerVersion, "api", dc.APIVersion(), "os", info.OperatingSystem,
+				"cpus", info.NCPU, "memory_gib", info.MemTotal>>30)
+		}
+		lo := rtOpts
+		lo.SelfContainer = cfg.Docker.SelfContainer
+		if rt, err = runtime.New(ctx, dc, lo, log); err != nil {
+			return err
+		}
+	} else {
+		log.Info("the local Docker host is off: sessions run on agents only")
 	}
 	reg, err := catalog.Builtin()
 	if err != nil {
 		return err
 	}
 
+	replicaID, err := loadReplicaID(cfg)
+	if err != nil {
+		return err
+	}
+	hostname, _ := os.Hostname()
+	localName := cfg.Cluster.LocalHostName
+	if localName == "" {
+		localName = hostname
+	}
+	cl, err := cluster.New(ctx, cluster.Options{
+		ReplicaID:      replicaID,
+		Hostname:       hostname,
+		Version:        version,
+		AgentListen:    cfg.Cluster.AgentListen,
+		AgentAdvertise: agentAdvertise(cfg),
+		LocalHostID:    store.LocalHostID,
+		LocalHostName:  localName,
+		Zone:           cfg.Cluster.Zone,
+		Runtime:        rtOpts,
+		Relay: agentproto.Relay{Proxy: portOf(cfg.Egress.Listen), DNS: portOf(cfg.Egress.DNSListen),
+			Webhook: portOf(cfg.WebhookListen)},
+		BindRoots:   cfg.Docker.BindMountRoots,
+		StorageRoot: cfg.Cluster.StorageRoot,
+	}, st, keys, rt, log)
+	if err != nil {
+		return fmt.Errorf("cluster: %w", err)
+	}
+
 	mgr := sessions.NewManager(cfg, st, rt, keys, log)
+	mgr.SetCluster(cl)
 	gw := gateway.New(cfg, mgr, st, keys, log)
+	gw.SetTickets(st)
+	gw.SetBus(busAdapter{cl.Bus()})
+	cl.Bus().Handle("gateway", func(m cluster.Message) {
+		var op string
+		_ = json.Unmarshal(m.Data, &op)
+		gw.OnBus(m.ID, op)
+	})
 	mgr.SetStreams(gw)
 	recs := recordings.New(st, keys, cfg.DataDir)
 	mgr.SetRecordings(recs)
@@ -138,7 +197,9 @@ func run(configPath string) error {
 		// Sessions never reach other sessions or the manager's own networks
 		// (the database), even when an admin allows a wider private range.
 		blocked := []netip.Prefix{cfg.SessionPool}
-		if own, err := rt.SelfSubnets(ctx); err != nil {
+		if rt == nil {
+			// Nothing to learn about the manager's own networks.
+		} else if own, err := rt.SelfSubnets(ctx); err != nil {
 			log.Warn("egress: cannot list the manager's networks", "err", err)
 		} else {
 			blocked = append(blocked, own...)
@@ -152,12 +213,22 @@ func run(configPath string) error {
 			GluetunImage:    cfg.Egress.GluetunImage,
 		}, st, rt, keys, log)
 		eg.SetEventSink(mgr.SystemEvent)
+		eg.SetResolver(mgr.EgressSession)
 		mgr.SetEgress(eg)
 	}
+	webhook := mgr.WebhookHandler()
+	cl.SetRelays(&relays{eg: eg, webhook: webhook, log: log})
+	cl.EnablePrepull(10 * time.Minute)
+	cl.EnableMetrics()
+	if cfg.Cluster.AgentImage != "" {
+		cluster.AgentImage = cfg.Cluster.AgentImage
+	}
+	cl.EnableAutoscale(time.Minute)
 	fwd := siem.New(st, keys, log)
 	fwd.SetHost(cfg.Public.Hostname())
+	fwd.SetActive(cl.IsLeader)
 	a := api.New(api.Deps{Config: cfg, Store: st, Manager: mgr, Gateway: gw, Registry: reg, Keys: keys, Egress: eg,
-		SIEM: fwd, Recs: recs, Log: log, Version: version})
+		SIEM: fwd, Recs: recs, Cluster: cl, Log: log, Version: version})
 	if err := bootstrap(ctx, cfg, st, a, log); err != nil {
 		return err
 	}
@@ -165,6 +236,9 @@ func run(configPath string) error {
 		if err := eg.Start(ctx); err != nil {
 			return fmt.Errorf("egress proxy: %w", err)
 		}
+	}
+	if err := cl.Start(ctx); err != nil {
+		return err
 	}
 	if err := mgr.Start(ctx); err != nil {
 		return err
@@ -207,7 +281,7 @@ func run(configPath string) error {
 	// own requests with a token only it holds.
 	var webhookSrv *http.Server
 	if cfg.WebhookListen != "" {
-		webhookSrv = &http.Server{Addr: cfg.WebhookListen, Handler: mgr.WebhookHandler(), ReadHeaderTimeout: 10 * time.Second,
+		webhookSrv = &http.Server{Addr: cfg.WebhookListen, Handler: webhook, ReadHeaderTimeout: 10 * time.Second,
 			MaxHeaderBytes: 16 << 10}
 		go func() {
 			log.Info("listening (session audit webhook)", "addr", cfg.WebhookListen)
@@ -241,10 +315,120 @@ func run(configPath string) error {
 		_ = webhookSrv.Shutdown(sctx)
 	}
 	mgr.Shutdown(sctx)
+	cl.Shutdown(sctx)
 	if eg != nil {
 		eg.Shutdown(sctx)
 	}
 	return nil
+}
+
+// loadReplicaID returns the configured replica id, else one kept in the data dir.
+func loadReplicaID(cfg *config.Config) (string, error) {
+	if cfg.Cluster.ReplicaID != "" {
+		return cfg.Cluster.ReplicaID, nil
+	}
+	p := filepath.Join(cfg.DataDir, "replica_id")
+	if b, err := os.ReadFile(p); err == nil {
+		if id := strings.TrimSpace(string(b)); id != "" {
+			return id, nil
+		}
+	}
+	id := "r-" + strings.ToLower(auth.RandomID(8))
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(p, []byte(id+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("write %s: %w", p, err)
+	}
+	return id, nil
+}
+
+// agentAdvertise is where agents reach this replica: the configured
+// address, else the public URL's host name and the agent port.
+func agentAdvertise(cfg *config.Config) string {
+	if cfg.Cluster.AgentAdvertise != "" || cfg.Cluster.AgentListen == "" {
+		return cfg.Cluster.AgentAdvertise
+	}
+	_, port, _ := net.SplitHostPort(cfg.Cluster.AgentListen)
+	return net.JoinHostPort(cfg.Public.Hostname(), port)
+}
+
+func portOf(addr string) int {
+	if addr == "" {
+		return 0
+	}
+	_, p, _ := net.SplitHostPort(addr)
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+// busAdapter publishes gateway stream changes on the cluster bus.
+type busAdapter struct{ b *cluster.Bus }
+
+func (a busAdapter) Publish(kind, id string, data any) {
+	raw, _ := json.Marshal(data)
+	a.b.Publish(cluster.Message{Kind: kind, ID: id, Data: raw})
+}
+
+// relays serve session traffic agents relay from other Docker hosts.
+type relays struct {
+	eg      *egress.Service
+	webhook http.Handler
+	log     *slog.Logger
+}
+
+func (r *relays) RelayProxy(conn net.Conn, hostID string) {
+	if r.eg == nil {
+		_ = conn.Close()
+		return
+	}
+	r.eg.RelayProxy(conn, hostID)
+}
+
+func (r *relays) RelayWebhook(conn net.Conn, hostID string) {
+	srv := &http.Server{Handler: r.webhook, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10,
+		ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
+	_ = srv.Serve(&oneConn{c: conn, done: make(chan struct{})})
+}
+
+func (r *relays) RelayDNS(ctx context.Context, hostID string, src net.Addr, msg []byte) ([]byte, error) {
+	if r.eg == nil {
+		return nil, errors.New("egress is off")
+	}
+	return r.eg.RelayDNS(hostID, src, msg)
+}
+
+// oneConn is a listener of one connection that ends after it closes.
+type oneConn struct {
+	c    net.Conn
+	done chan struct{}
+	used bool
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if !l.used {
+		l.used = true
+		return &closeNotify{Conn: l.c, done: l.done}, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Close() error   { return nil }
+func (l *oneConn) Addr() net.Addr { return l.c.LocalAddr() }
+
+type closeNotify struct {
+	net.Conn
+	done chan struct{}
+	once bool
+}
+
+func (c *closeNotify) Close() error {
+	if !c.once {
+		c.once = true
+		close(c.done)
+	}
+	return c.Conn.Close()
 }
 
 // bootstrap creates the first admin from config, or arms the setup token.
@@ -276,6 +460,10 @@ func bootstrap(ctx context.Context, cfg *config.Config, st *store.Store, a *api.
 }
 
 func runHealthcheck() int {
+	if os.Getenv("WEBTOPUI_AGENT_MANAGER") != "" {
+		// The image runs as a host agent: no HTTP port, check its heartbeats.
+		return agent.Healthcheck()
+	}
 	addr := envOr("WEBTOPUI_LISTEN", ":8080")
 	if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr

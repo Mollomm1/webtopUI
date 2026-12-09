@@ -2,12 +2,14 @@ import {
   Activity,
   BarChart3,
   Boxes,
+  Cloud,
   Gauge,
   Globe,
   KeySquare,
   LogIn,
   Send,
   ScrollText,
+  Server,
   Settings,
   ShieldCheck,
   Users,
@@ -27,6 +29,8 @@ export type AdminPath =
   | '/admin/workspaces'
   | '/admin/sessions'
   | '/admin/recordings'
+  | '/admin/hosts'
+  | '/admin/storage'
   | '/admin/network'
   | '/admin/audit'
   | '/admin/log-forwarding'
@@ -56,6 +60,8 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { to: '/admin/workspaces', label: 'Workspaces', icon: Boxes, permission: 'workspaces.view', group: 'Resources', testId: 'nav-admin-workspaces' },
   { to: '/admin/sessions', label: 'Sessions', icon: Activity, permission: 'sessions.view', group: 'Resources', testId: 'nav-admin-sessions' },
   { to: '/admin/recordings', label: 'Recordings', icon: Video, permission: 'recordings.view', group: 'Resources', testId: 'nav-admin-recordings' },
+  { to: '/admin/hosts', label: 'Hosts', icon: Server, permission: 'hosts.manage', readPermissions: ['hosts.view'], group: 'Resources', testId: 'nav-admin-hosts' },
+  { to: '/admin/storage', label: 'Storage', icon: Cloud, permission: 'storage.manage', readPermissions: ['settings.view'], group: 'Resources', testId: 'nav-admin-storage' },
   { to: '/admin/network', label: 'Network', icon: Globe, permission: 'network.manage', readPermissions: ['settings.view'], group: 'Resources', testId: 'nav-admin-network' },
   { to: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.view', group: 'System', testId: 'nav-admin-audit' },
   { to: '/admin/log-forwarding', label: 'Log forwarding', icon: Send, permission: 'siem.manage', readPermissions: ['settings.view'], group: 'System', testId: 'nav-admin-log-forwarding' },

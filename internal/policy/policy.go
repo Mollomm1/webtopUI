@@ -27,6 +27,7 @@ const (
 const (
 	RefWebFilter     = "web_filter"
 	RefEgressGateway = "egress_gateway"
+	RefZone          = "zone"
 )
 
 type Scope string
@@ -110,6 +111,15 @@ const (
 	UsageHoursMonth = "usage_hours_month"
 	UsageHoursTotal = "usage_hours_total"
 	UsageLimitScope = "usage_limit_scope"
+
+	Zone           = "zone"
+	ZoneRestrict   = "zone_restrict"
+	ZoneUserChoice = "zone_user_choice"
+
+	StorageMappings        = "storage_mappings"
+	StorageUserMappings    = "storage_user_mappings"
+	StorageMaxUserMappings = "storage_max_user_mappings"
+	StorageReadOnly        = "storage_read_only"
 )
 
 // Usage limit scopes: each user has their own budget, or a group's members share one.
@@ -144,6 +154,8 @@ const (
 	catSecurity  = "Security"
 	catRecording = "Recording"
 	catUsage     = "Usage limits"
+	catPlacement = "Placement"
+	catStorage   = "Storage"
 )
 
 func ip(i int) *int { return &i }
@@ -323,6 +335,36 @@ var Defs = []Def{
 		Label:       "Count usage per",
 		Description: "user: every user has the hours above. group: the members of the group that sets the limits share them. Running time counts while a session is ready (not paused or stopped).",
 		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+
+	{Key: Zone, Type: Ref, Ref: RefZone, Category: catPlacement, Default: "", NoneLabel: "Any zone",
+		Label:       "Zone",
+		Description: "Run sessions on hosts of this zone when one has room (with the user's choice, if allowed, first). Any zone: the zone of the manager replica the user reached, then any host.",
+		Scopes:      all},
+	{Key: ZoneRestrict, Type: Bool, Category: catPlacement, Default: false,
+		Label:       "Only in this zone",
+		Description: "Fail the launch rather than run the session in another zone when the zone above is full or offline (data residency).",
+		Scopes:      all},
+	{Key: ZoneUserChoice, Type: Bool, Category: catPlacement, Default: false,
+		Label:       "Users choose the zone",
+		Description: "Let users pick the zone at launch (the zone setting above still restricts them when it is enforced).",
+		Scopes:      all},
+
+	{Key: StorageMappings, Type: Bool, Category: catStorage, Default: true,
+		Label:       "Mount cloud storage",
+		Description: "Mount the storage mappings (S3, WebDAV, Nextcloud, Google Drive, OneDrive, Dropbox) of the user, their groups and the workspace into sessions.",
+		Scopes:      all},
+	{Key: StorageUserMappings, Type: Bool, Category: catStorage, Default: false,
+		Label:       "Users add their own storage",
+		Description: "Let users map storage providers that allow it to their sessions from their account settings.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: StorageMaxUserMappings, Type: Int, Category: catStorage, Default: 5, Min: ip(1), Max: ip(50),
+		Label:       "Own mappings per user",
+		Description: "How many storage mappings a user may add for themselves.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: StorageReadOnly, Type: Bool, Category: catStorage, Default: false,
+		Label:       "Storage is read-only",
+		Description: "Mount every storage mapping read-only in the session (data can be opened but not written back).",
+		Scopes:      all},
 
 	{Key: Require2FA, Type: Bool, Category: catSecurity, Default: false,
 		Label:       "Require two-factor authentication",

@@ -75,7 +75,51 @@ func systemResolvers(path string) []string {
 // gateway's DNS server or, for direct sessions, the manager's resolvers.
 // Gateway sessions whose gateway has no DNS server get SERVFAIL rather than
 // leaking their lookups to the host's resolvers.
-func (s *Service) serveDNS(w dns.ResponseWriter, req *dns.Msg) {
+func (s *Service) serveDNS(w dns.ResponseWriter, req *dns.Msg) { s.answer(w, req, LocalHost) }
+
+// RelayDNS answers a DNS query a webtopUI agent relayed from a session on
+// another Docker host (src is the session's address).
+func (s *Service) RelayDNS(hostID string, src net.Addr, msg []byte) ([]byte, error) {
+	if !s.dnsOn.Load() {
+		return nil, errors.New("the egress DNS server is off")
+	}
+	req := new(dns.Msg)
+	if err := req.Unpack(msg); err != nil {
+		return nil, err
+	}
+	w := &relayDNSWriter{remote: src}
+	s.answer(w, req, hostID)
+	if w.out == nil {
+		return nil, errors.New("no answer")
+	}
+	return w.out.Pack()
+}
+
+// relayDNSWriter captures the answer to a relayed query. src is a
+// *net.UDPAddr for queries the session sent over UDP (answers are
+// truncated to fit), a *net.TCPAddr otherwise.
+type relayDNSWriter struct {
+	remote net.Addr
+	out    *dns.Msg
+}
+
+func (w *relayDNSWriter) LocalAddr() net.Addr       { return &net.TCPAddr{} }
+func (w *relayDNSWriter) RemoteAddr() net.Addr      { return w.remote }
+func (w *relayDNSWriter) WriteMsg(m *dns.Msg) error { w.out = m; return nil }
+func (w *relayDNSWriter) Write(b []byte) (int, error) {
+	m := new(dns.Msg)
+	if err := m.Unpack(b); err != nil {
+		return 0, err
+	}
+	w.out = m
+	return len(b), nil
+}
+func (w *relayDNSWriter) Close() error        { return nil }
+func (w *relayDNSWriter) TsigStatus() error   { return nil }
+func (w *relayDNSWriter) TsigTimersOnly(bool) {}
+func (w *relayDNSWriter) Hijack()             {}
+
+func (s *Service) answer(w dns.ResponseWriter, req *dns.Msg, hostID string) {
 	m := new(dns.Msg)
 	m.SetReply(req)
 	m.RecursionAvailable = true
@@ -84,7 +128,7 @@ func (s *Service) serveDNS(w dns.ResponseWriter, req *dns.Msg) {
 		_ = w.WriteMsg(m)
 	}
 	ap, _ := netip.ParseAddrPort(w.RemoteAddr().String())
-	sess := s.sessionByAddr(ap.Addr())
+	sess := s.sessionAt(hostID, ap.Addr())
 	if sess == nil {
 		m.RecursionAvailable = false
 		reply(dns.RcodeRefused)

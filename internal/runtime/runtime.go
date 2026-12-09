@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -46,6 +47,16 @@ type Options struct {
 	Pool            netip.Prefix
 	SubnetBits      int
 	SelfContainer   string // manager's own container, "" = detect
+
+	// HostID names the Docker host (store.LocalHostID for the manager's own).
+	HostID string
+	// Remote is set for a host reached through an agent: SelfContainer is
+	// then the agent's container (as the agent reported it, "" when the
+	// agent runs on the host) and is not detected locally.
+	Remote bool
+	// Dial opens connections to session containers (nil = the local network
+	// stack); remote hosts dial through the agent tunnel.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 type Driver struct {
@@ -62,7 +73,19 @@ type Driver struct {
 }
 
 func New(ctx context.Context, dc *docker.Client, opts Options, log *slog.Logger) (*Driver, error) {
-	d := &Driver{dc: dc, opts: opts, log: log, http: &http.Client{Timeout: 3 * time.Second}}
+	if opts.Dial == nil {
+		var nd net.Dialer
+		opts.Dial = nd.DialContext
+	}
+	if opts.HostID == "" && !opts.Remote {
+		opts.HostID = "local"
+	}
+	d := &Driver{dc: dc, opts: opts, log: log}
+	d.http = &http.Client{Timeout: 3 * time.Second, Transport: d.NewTransport()}
+	if opts.Remote {
+		d.self = opts.SelfContainer
+		return d, nil
+	}
 	self, err := d.detectSelf(ctx)
 	if err != nil {
 		return nil, err
@@ -74,6 +97,24 @@ func New(ctx context.Context, dc *docker.Client, opts Options, log *slog.Logger)
 		log.Info("manager runs on the host; session networks are reached through the host bridge")
 	}
 	return d, nil
+}
+
+// HostID names the Docker host this driver drives.
+func (d *Driver) HostID() string { return d.opts.HostID }
+
+// Remote reports whether the host is reached through an agent.
+func (d *Driver) Remote() bool { return d.opts.Remote }
+
+// DialContext opens a connection to an address on the host's networks
+// (a session container), through the agent tunnel for remote hosts.
+func (d *Driver) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.opts.Dial(ctx, network, addr)
+}
+
+// NewTransport is an HTTP transport to session containers of the host.
+func (d *Driver) NewTransport() *http.Transport {
+	return &http.Transport{Proxy: nil, DialContext: d.opts.Dial, MaxIdleConnsPerHost: 4,
+		IdleConnTimeout: 90 * time.Second, ForceAttemptHTTP2: false}
 }
 
 func short(id string) string {
@@ -126,6 +167,9 @@ func (d *Driver) baseLabels(kind string) map[string]string {
 	return map[string]string{LabelManaged: "true", LabelInstance: d.opts.InstanceID, LabelKind: kind}
 }
 
+// Labels are the labels of a new managed object of kind.
+func (d *Driver) Labels(kind string) map[string]string { return d.baseLabels(kind) }
+
 // ManagedFilter selects this instance's objects of kind ("" = any kind).
 func (d *Driver) ManagedFilter(kind string) map[string]string {
 	m := map[string]string{LabelManaged: "true", LabelInstance: d.opts.InstanceID}
@@ -168,6 +212,9 @@ type Spec struct {
 	Tmpfs      map[string]string
 	// Runtime is the OCI runtime ("" = Docker default).
 	Runtime string
+	// BeforeStart runs after the container is created and its Files are
+	// written, before it starts (restoring a roaming profile into /config).
+	BeforeStart func(ctx context.Context, dc *docker.Client, containerID string) error
 }
 
 // File is one file written into a container before it starts.
@@ -196,7 +243,12 @@ func (d *Driver) networkName(sessionID string) string {
 
 // ProfileVolumeName is the per-user, per-workspace /config volume.
 func (d *Driver) ProfileVolumeName(userID, workspaceID string) string {
-	return d.opts.ContainerPrefix + "-profile-" + strings.ReplaceAll(userID, "-", "") + "-" + strings.ReplaceAll(workspaceID, "-", "")
+	return ProfileVolume(d.opts.ContainerPrefix, userID, workspaceID)
+}
+
+// ProfileVolume is the name of a profile volume for a container prefix.
+func ProfileVolume(prefix, userID, workspaceID string) string {
+	return prefix + "-profile-" + strings.ReplaceAll(userID, "-", "") + "-" + strings.ReplaceAll(workspaceID, "-", "")
 }
 
 // CreateNetwork creates the session's private bridge network and joins the
@@ -360,6 +412,11 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create container: %w", s.Graphics.explain(err))
+	}
+	if s.BeforeStart != nil {
+		if err := s.BeforeStart(ctx, d.dc, id); err != nil {
+			return &Instance{ContainerID: id, NetworkID: networkID}, err
+		}
 	}
 	inst := &Instance{ContainerID: id, NetworkID: networkID}
 	err = d.dc.ContainerStart(ctx, id)

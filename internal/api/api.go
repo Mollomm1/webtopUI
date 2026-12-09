@@ -17,6 +17,7 @@ import (
 
 	"webtopui/internal/auth"
 	"webtopui/internal/catalog"
+	"webtopui/internal/cluster"
 	"webtopui/internal/config"
 	"webtopui/internal/egress"
 	"webtopui/internal/gateway"
@@ -37,6 +38,7 @@ type API struct {
 	egress   *egress.Service
 	siem     *siem.Forwarder
 	recs     *recordings.Store
+	cl       *cluster.Cluster
 	log      *slog.Logger
 	pwPolicy auth.PasswordPolicy
 	version  string
@@ -68,13 +70,14 @@ type Deps struct {
 	Egress   *egress.Service
 	SIEM     *siem.Forwarder
 	Recs     *recordings.Store
+	Cluster  *cluster.Cluster
 	Log      *slog.Logger
 	Version  string
 }
 
 func New(d Deps) *API {
 	return &API{
-		cfg: d.Config, st: d.Store, mgr: d.Manager, gw: d.Gateway, reg: d.Registry, keys: d.Keys, egress: d.Egress, siem: d.SIEM, recs: d.Recs, log: d.Log, version: d.Version,
+		cfg: d.Config, st: d.Store, mgr: d.Manager, gw: d.Gateway, reg: d.Registry, keys: d.Keys, egress: d.Egress, siem: d.SIEM, recs: d.Recs, cl: d.Cluster, log: d.Log, version: d.Version,
 		pwPolicy:   auth.PasswordPolicy{MinLength: d.Config.Security.PasswordMinLength},
 		limiter:    newLimiter(20, time.Minute),
 		mfaLimit:   newLimiter(10, 5*time.Minute),
@@ -210,6 +213,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerNetwork(mux)
 	a.registerEgressGateways(mux)
 	a.registerSIEM(mux)
+	a.registerCluster(mux)
 
 	h("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
@@ -446,6 +450,8 @@ type apiError struct {
 	Fields    map[string]string `json:"fields,omitempty"`
 	SessionID string            `json:"session_id,omitempty"`
 	MFA       *mfaChallenge     `json:"mfa,omitempty"`
+	// Rejections says why each Docker host refused a session (code no_host).
+	Rejections []cluster.Rejection `json:"rejections,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

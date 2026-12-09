@@ -29,3 +29,10 @@ rewriting an accepted one; mark the old one *Superseded by NNNN*.
 | [0021](0021-siem-forwarding.md) | SIEM forwarding: polled cursors over the audit log | Accepted |
 | [0022](0022-usage-accounting-and-limits.md) | Usage accounting and limits | Accepted |
 | [0023](0023-sandboxed-runtimes-and-commit.md) | Sandboxed runtimes per workspace; images from sessions | Accepted |
+| [0024](0024-host-agents-tunnel-and-pki.md) | Host agents: outbound tunnel, cluster PKI and a filtered Docker API | Accepted |
+| [0025](0025-scheduler-zones-and-zone-gateways.md) | Scheduler, zones and zone gateways | Accepted |
+| [0026](0026-session-staging.md) | Session staging: pre-warmed sessions claimed by fingerprint | Accepted |
+| [0027](0027-roaming-profiles-in-s3.md) | Roaming profiles: archives in S3, host volumes as a cache | Accepted |
+| [0028](0028-storage-providers-rclone-sidecars.md) | Cloud storage in sessions: providers, mappings and rclone sidecars | Accepted |
+| [0029](0029-ha-manager-replicas-and-leader-election.md) | Manager replicas behind a load balancer; leader by advisory lock | Accepted |
+| [0030](0030-autoscaling-providers.md) | Autoscaling zones with Hetzner Cloud and Proxmox VE | Accepted |

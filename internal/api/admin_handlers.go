@@ -713,6 +713,9 @@ type workspaceInput struct {
 	RunOverride   *store.RunOverride   `json:"run_override"`
 	Networks      *[]string            `json:"networks"`
 	NetworkChoice *string              `json:"network_choice"`
+
+	HostLabels     *map[string]string `json:"host_labels"`
+	ProfileStorage *string            `json:"profile_storage"`
 }
 
 var imageRe = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
@@ -772,6 +775,18 @@ func (in workspaceInput) patch(cur *store.Workspace) (store.WorkspacePatch, map[
 	if in.ProfileMode != nil && *in.ProfileMode != store.ProfileOff && *in.ProfileMode != store.ProfileEnforced &&
 		*in.ProfileMode != store.ProfileOptIn {
 		f["profile_mode"] = "must be off, enforced or opt_in"
+	}
+	if in.ProfileStorage != nil {
+		if *in.ProfileStorage != store.ProfileStorageHost && *in.ProfileStorage != store.ProfileStorageS3 {
+			f["profile_storage"] = "must be host or s3"
+		}
+		p.ProfileStorage = in.ProfileStorage
+	}
+	if in.HostLabels != nil {
+		if msg := checkLabels(*in.HostLabels, true); msg != "" {
+			f["host_labels"] = msg
+		}
+		p.HostLabels = in.HostLabels
 	}
 	if in.Banner != nil {
 		b := *in.Banner

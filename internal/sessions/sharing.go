@@ -112,6 +112,10 @@ func (m *Manager) provision(ctx context.Context, s *store.Session) error {
 		return err
 	}
 	body, _ := json.Marshal(table)
+	hc, err := m.httpClient(s, 5*time.Second)
+	if err != nil {
+		return err
+	}
 	url := "http://" + runtime.Target(*s.ContainerIP) + m.basePath(s.ID) + "api/tokens"
 	var last error
 	for attempt := 0; attempt < 10; attempt++ {
@@ -119,7 +123,7 @@ func (m *Manager) provision(ctx context.Context, s *store.Session) error {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", basic)
 		req.Header.Set("Selkies-Authorization", "Bearer "+string(master))
-		resp, err := m.hc.Do(req)
+		resp, err := hc.Do(req)
 		if err == nil {
 			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 			resp.Body.Close()

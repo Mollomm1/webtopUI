@@ -16,6 +16,7 @@ import { isEnding } from '@/lib/sessionState';
 import { toast } from '@/lib/toast';
 import { useNow } from '@/lib/useNow';
 import { formatCountdown, formatDateTime, formatRelative } from '@/lib/utils';
+import { HostRef, useHostNames } from '../hosts/hostUi';
 
 export function SessionLink({ session }: { session: Session }) {
   return (
@@ -46,7 +47,8 @@ export function LiveSessionsTable() {
   const now = useNow(1000);
   const [stopping, setStopping] = useState<Session | null>(null);
   const list = [...(sessions.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const cols = canManage ? 9 : 8;
+  const hosts = useHostNames();
+  const cols = canManage ? 10 : 9;
 
   return (
     <>
@@ -58,6 +60,7 @@ export function LiveSessionsTable() {
             <TableHead>User</TableHead>
             <TableHead>Workspace</TableHead>
             <TableHead>State</TableHead>
+            <TableHead>Host</TableHead>
             <TableHead>Created</TableHead>
             <TableHead>Last activity</TableHead>
             <TableHead>Expires</TableHead>
@@ -100,6 +103,9 @@ export function LiveSessionsTable() {
                       </span>
                     )}
                   </div>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <HostRef id={s.host_id} names={hosts.names} linked={hosts.readable} />
                 </TableCell>
                 <TableCell className="whitespace-nowrap" title={formatDateTime(s.created_at)}>
                   {formatRelative(s.created_at, now)}

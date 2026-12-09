@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"webtopui/internal/auth"
+	"webtopui/internal/cluster"
 	"webtopui/internal/gateway"
 	"webtopui/internal/policy"
 	"webtopui/internal/rbac"
@@ -57,6 +58,7 @@ func (a *API) listCatalog(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		}
 		pol := policy.Resolve(sys, groups, x.Settings)
 		j.Recording = pol.Bool(policy.Recording)
+		j.ZoneChoice = pol.Bool(policy.ZoneUserChoice) && !(pol.Bool(policy.ZoneRestrict) && pol.String(policy.Zone) != "")
 		j.EgressChoices = []egressChoiceJSON{}
 		if pol.Bool(policy.InternetAccess) {
 			if gw := pol.String(policy.EgressGateway); gw != "" {
@@ -205,6 +207,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		UserID            string            `json:"user_id"`
 		PolicyOverrides   map[string]any    `json:"policy_overrides"`
 		EgressGatewayID   string            `json:"egress_gateway_id"`
+		ZoneID            string            `json:"zone_id"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -246,8 +249,10 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	s, err := a.mgr.Launch(r.Context(), sessions.LaunchRequest{User: target, Actor: c.actor(), WorkspaceID: req.WorkspaceID,
 		Language: req.Language, Timezone: req.Timezone, ClientIP: c.ip, LaunchValues: req.LaunchValues, Network: req.Network,
-		PersistentProfile: req.PersistentProfile, PolicyOverrides: overrides, EgressGatewayID: req.EgressGatewayID})
+		PersistentProfile: req.PersistentProfile, PolicyOverrides: overrides, EgressGatewayID: req.EgressGatewayID,
+		ZoneID: req.ZoneID})
 	var inUse *store.ProfileInUseError
+	var noHost *cluster.NoHostError
 	var le *sessions.LaunchError
 	var ul *sessions.UsageLimitError
 	switch {
@@ -260,6 +265,18 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	case errors.As(err, &inUse):
 		writeJSON(w, http.StatusConflict, apiError{Code: "profile_in_use", SessionID: inUse.SessionID,
 			Error: "This workspace keeps your files in a persistent profile, which only one session at a time can use. Resume your running session instead."})
+		return
+	case errors.As(err, &noHost):
+		// Host names and reasons are for operators; others get the plain message.
+		if c.can(rbac.HostsView) || c.can(rbac.HostsManage) {
+			writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "no_host", Error: noHost.Error(),
+				Rejections: noHost.Rejections})
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "no_host", "no server can run this desktop right now")
+		}
+		return
+	case errors.Is(err, sessions.ErrNoDocker):
+		writeError(w, http.StatusServiceUnavailable, "no_host", "no Docker host is reachable; try again later")
 		return
 	case errors.Is(err, store.ErrLimit):
 		writeError(w, http.StatusConflict, "max_sessions", "you already run the maximum number of sessions; delete one first")
@@ -325,6 +342,9 @@ func (a *API) connectSession(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		writeJSON(w, http.StatusConflict, apiError{Code: "not_ready", Error: "the session is " + s.State, SessionID: s.ID})
 		return
 	}
+	if a.hostOffline(w, s) {
+		return
+	}
 	var access gateway.Access
 	switch {
 	case p != nil:
@@ -376,11 +396,25 @@ func (a *API) keepaliveSession(w http.ResponseWriter, r *http.Request, c *reqCtx
 	writeJSON(w, http.StatusOK, a.toSessionJSON(r.Context(), s, acc, nil, false))
 }
 
+// hostOffline answers 503 host_offline when this replica cannot reach the
+// session's host. The session is kept as it is until the host is back.
+func (a *API) hostOffline(w http.ResponseWriter, s *store.Session) bool {
+	if a.cl == nil || a.cl.Connected(s.HostID) {
+		return false
+	}
+	writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "host_offline", SessionID: s.ID,
+		Error: "the server running this desktop is unreachable; it comes back when the server reconnects"})
+	return true
+}
+
 // lifecycle runs stop/start/pause/resume.
 func (a *API) lifecycle(w http.ResponseWriter, r *http.Request, c *reqCtx, action string, code int,
 	fn func(s *store.Session) (*store.Session, error)) {
 	s, acc, _, ok := a.loadSession(w, r, c, needManage)
 	if !ok {
+		return
+	}
+	if a.hostOffline(w, s) {
 		return
 	}
 	s, err := fn(s)
