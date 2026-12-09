@@ -94,3 +94,14 @@ func (t *Tracker) Forget(id string) {
 	delete(t.lastInput, id)
 	t.mu.Unlock()
 }
+
+// Total is the number of open connections of all sessions.
+func (t *Tracker) Total() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := 0
+	for _, c := range t.conns {
+		n += c
+	}
+	return n
+}

@@ -23,3 +23,9 @@ rewriting an accepted one; mark the old one *Superseded by NNNN*.
 | [0015](0015-external-identity-providers.md) | External identity providers: OIDC, SAML 2.0, LDAP | Accepted |
 | [0016](0016-input-idle-detection-in-the-gateway.md) | Input-idle detection in the gateway | Accepted |
 | [0017](0017-api-keys-and-second-factors.md) | API keys and second factors | Accepted |
+| [0018](0018-egress-proxy-and-web-filtering.md) | Egress proxy, DNS server and web filtering | Accepted |
+| [0019](0019-egress-gateways.md) | Egress gateways: supervised gluetun containers and upstream proxies | Accepted |
+| [0020](0020-session-recording.md) | Session recording with Selkies' own recorder | Accepted |
+| [0021](0021-siem-forwarding.md) | SIEM forwarding: polled cursors over the audit log | Accepted |
+| [0022](0022-usage-accounting-and-limits.md) | Usage accounting and limits | Accepted |
+| [0023](0023-sandboxed-runtimes-and-commit.md) | Sandboxed runtimes per workspace; images from sessions | Accepted |

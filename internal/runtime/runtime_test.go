@@ -37,3 +37,20 @@ func TestNormalizeRepo(t *testing.T) {
 		t.Error("lscr changed")
 	}
 }
+
+func TestManagerIP(t *testing.T) {
+	for in, want := range map[string]string{
+		"10.213.0.0/28":  "10.213.0.14",
+		"10.213.0.16/28": "10.213.0.30",
+		"10.213.4.0/24":  "10.213.4.254",
+		"10.213.0.8/29":  "10.213.0.14",
+	} {
+		got, ok := ManagerIP(netip.MustParsePrefix(in))
+		if !ok || got.String() != want {
+			t.Errorf("ManagerIP(%s) = %v %v, want %s", in, got, ok, want)
+		}
+	}
+	if _, ok := ManagerIP(netip.MustParsePrefix("10.0.0.0/30")); ok {
+		t.Error("a /30 has no room for a fixed manager address")
+	}
+}

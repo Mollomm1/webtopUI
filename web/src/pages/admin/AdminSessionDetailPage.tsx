@@ -1,5 +1,5 @@
 import { useParams } from '@tanstack/react-router';
-import { Eye, MousePointer2, Square } from 'lucide-react';
+import { Eye, ImageDown, MousePointer2, Square } from 'lucide-react';
 import { useState } from 'react';
 import { useAdminSession, useTerminateSession } from '@/api/admin';
 import type { ShareMode } from '@/api/types';
@@ -17,6 +17,8 @@ import { usePageTitle } from '@/lib/branding';
 import { isEnding } from '@/lib/sessionState';
 import { toast } from '@/lib/toast';
 import { EventsCard, ParticipantsCard, ResolvedPolicyCard, SessionInfoCard } from './sessions/SessionDetailCards';
+import { SaveAsImageDialog } from './sessions/SaveAsImageDialog';
+import { SessionRecordingsCard } from './sessions/SessionRecordingsCard';
 import { ShadowDialog } from './sessions/ShadowDialog';
 
 export function AdminSessionDetailPage() {
@@ -26,6 +28,7 @@ export function AdminSessionDetailPage() {
   const can = useCan();
   const [shadowMode, setShadowMode] = useState<ShareMode | null>(null);
   const [terminating, setTerminating] = useState(false);
+  const [saving, setSaving] = useState(false);
   usePageTitle(detail.data ? `Session ${detail.data.session.username} · ${detail.data.session.workspace_name}` : 'Session');
 
   if (!detail.data) {
@@ -37,9 +40,11 @@ export function AdminSessionDetailPage() {
     );
   }
 
-  const { session: s, participants, events } = detail.data;
+  const { session: s, participants, events, recordings = [] } = detail.data;
   const live = s.state === 'ready';
   const canShadow = can('sessions.shadow') && live;
+  const canCommit = can('sessions.exec') && can('workspaces.manage');
+  const hasContainer = s.state === 'ready' || s.state === 'paused' || s.state === 'stopped';
 
   return (
     <div>
@@ -80,6 +85,18 @@ export function AdminSessionDetailPage() {
                 </Button>
               </>
             )}
+            {canCommit && (
+              <Button
+                variant="outline"
+                disabled={!hasContainer}
+                title={hasContainer ? 'Save the container as a new image' : 'The session has no container any more'}
+                onClick={() => setSaving(true)}
+                data-testid="session-save-image"
+              >
+                <ImageDown aria-hidden />
+                Save as image
+              </Button>
+            )}
             {can('sessions.manage') && (
               <Button
                 variant="destructive"
@@ -101,11 +118,17 @@ export function AdminSessionDetailPage() {
         <div className="lg:col-span-2">
           <ParticipantsCard sessionId={s.id} participants={participants} />
         </div>
+        {can('recordings.view') && (s.recording || recordings.length > 0) && (
+          <div className="lg:col-span-2">
+            <SessionRecordingsCard recordings={recordings} recorded={s.recording} />
+          </div>
+        )}
         <div className="lg:col-span-2">
           <EventsCard events={events} />
         </div>
       </div>
       <ShadowDialog session={s} mode={shadowMode} onClose={() => setShadowMode(null)} />
+      {canCommit && <SaveAsImageDialog session={s} open={saving} onOpenChange={setSaving} />}
       <ConfirmDialog
         open={terminating}
         onOpenChange={setTerminating}

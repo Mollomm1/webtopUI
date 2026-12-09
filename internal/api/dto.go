@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"webtopui/internal/policy"
+	"webtopui/internal/sessions"
 	"webtopui/internal/store"
 )
 
@@ -114,6 +115,15 @@ type catalogItemJSON struct {
 	Networks      []string            `json:"networks"`
 	ProfileMode   string              `json:"profile_mode"`
 	ProfileExists bool                `json:"profile_exists"`
+	Recording     bool                `json:"recording"`
+	EgressChoices []egressChoiceJSON  `json:"egress_gateways"`
+	EgressDefault *string             `json:"egress_default"`
+}
+
+type egressChoiceJSON struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 type sessionJSON struct {
@@ -150,6 +160,12 @@ type sessionJSON struct {
 	Network           *string           `json:"network"`
 	IdleDisconnect    int               `json:"idle_disconnect"`
 	LaunchValues      map[string]string `json:"launch_values"`
+	Recording         bool              `json:"recording"`
+	RecordingNotice   bool              `json:"recording_notice"`
+	WebFiltered       bool              `json:"web_filtered"`
+	EgressGateway     *string           `json:"egress_gateway"`
+	Runtime           string            `json:"runtime"`
+	Screenshot        bool              `json:"screenshot"`
 }
 
 // toSessionJSON renders s for a caller with access (owner, controller,
@@ -181,6 +197,15 @@ func (a *API) toSessionJSON(ctx context.Context, s *store.Session, access string
 		j.Sharing = policy.SharingOff
 	}
 	j.IdleDisconnect = r.Int(policy.IdleDisconnect)
+	j.Recording = s.Recording
+	j.RecordingNotice = s.Recording && r.Bool(policy.RecordingNotice)
+	j.WebFiltered = s.WebFilterID != nil
+	if s.EgressGatewayID != nil {
+		name := a.gatewayName(ctx, *s.EgressGatewayID)
+		j.EgressGateway = &name
+	}
+	j.Runtime = s.Runtime
+	j.Screenshot = sessions.CanScreenshot(s)
 	j.CanShare = access == accessOwner && j.Sharing != policy.SharingOff && s.Running()
 	if access == accessOwner || access == accessAdmin {
 		if s.LaunchValues != nil {

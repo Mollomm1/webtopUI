@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isTransitional, LAUNCH_STEPS, STATE_LABELS } from '@/lib/sessionState';
 import { cn } from '@/lib/utils';
+import { RecordingNotice } from './RecordingNotice';
 import { WorkspaceThumb } from './WorkspaceThumb';
 
 interface LaunchState {
@@ -57,6 +58,12 @@ function launchErrorText(error: unknown): { title: string; text: string } {
   if (isApiError(error, 409, 'image_not_ready')) {
     return { title: 'Workspace not installed yet', text: errorMessage(error) };
   }
+  if (isApiError(error, 403, 'usage_limit')) {
+    return {
+      title: 'Usage limit reached',
+      text: `${errorMessage(error)} New sessions can be launched again when the limit resets; the dashboard shows when.`,
+    };
+  }
   return { title: 'Could not launch the workspace', text: errorMessage(error) };
 }
 
@@ -95,6 +102,8 @@ function LaunchProgress({ state, onClose }: { state: LaunchState; onClose: () =>
           </div>
         </div>
       </DialogHeader>
+
+      {state.workspace.recording && !createError && <RecordingNotice className="mb-2" />}
 
       {!failed && (
         <ol className="flex flex-col gap-2.5 py-2">

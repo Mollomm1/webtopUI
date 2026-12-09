@@ -27,13 +27,24 @@ const ApiKeysPage = lazyRouteComponent(() => import('@/pages/admin/ApiKeysPage')
 const AuditPage = lazyRouteComponent(() => import('@/pages/admin/AuditPage'), 'AuditPage');
 const AuthProviderEditPage = lazyRouteComponent(() => import('@/pages/admin/AuthProviderEditPage'), 'AuthProviderEditPage');
 const AuthProvidersPage = lazyRouteComponent(() => import('@/pages/admin/AuthProvidersPage'), 'AuthProvidersPage');
+const EgressGatewayEditPage = lazyRouteComponent(() => import('@/pages/admin/EgressGatewayEditPage'), 'EgressGatewayEditPage');
+const EgressGatewaysPage = lazyRouteComponent(() => import('@/pages/admin/EgressGatewaysPage'), 'EgressGatewaysPage');
 const GroupEditPage = lazyRouteComponent(() => import('@/pages/admin/GroupEditPage'), 'GroupEditPage');
 const GroupsPage = lazyRouteComponent(() => import('@/pages/admin/GroupsPage'), 'GroupsPage');
+const LogForwardingPage = lazyRouteComponent(() => import('@/pages/admin/LogForwardingPage'), 'LogForwardingPage');
+const NetworkIndexRedirect = lazyRouteComponent(() => import('@/pages/admin/network/NetworkHeader'), 'NetworkIndexRedirect');
+const RecordingDetailPage = lazyRouteComponent(() => import('@/pages/admin/RecordingDetailPage'), 'RecordingDetailPage');
+const RecordingsPage = lazyRouteComponent(() => import('@/pages/admin/RecordingsPage'), 'RecordingsPage');
+const RecordingStoragePage = lazyRouteComponent(() => import('@/pages/admin/RecordingStoragePage'), 'RecordingStoragePage');
 const RegistryPage = lazyRouteComponent(() => import('@/pages/admin/RegistryPage'), 'RegistryPage');
+const ReportsPage = lazyRouteComponent(() => import('@/pages/admin/ReportsPage'), 'ReportsPage');
 const RoleEditPage = lazyRouteComponent(() => import('@/pages/admin/RoleEditPage'), 'RoleEditPage');
 const RolesPage = lazyRouteComponent(() => import('@/pages/admin/RolesPage'), 'RolesPage');
 const SettingsPage = lazyRouteComponent(() => import('@/pages/admin/SettingsPage'), 'SettingsPage');
 const UsersPage = lazyRouteComponent(() => import('@/pages/admin/UsersPage'), 'UsersPage');
+const WebCategoriesPage = lazyRouteComponent(() => import('@/pages/admin/WebCategoriesPage'), 'WebCategoriesPage');
+const WebFilterEditPage = lazyRouteComponent(() => import('@/pages/admin/WebFilterEditPage'), 'WebFilterEditPage');
+const WebFiltersPage = lazyRouteComponent(() => import('@/pages/admin/WebFiltersPage'), 'WebFiltersPage');
 const WorkspaceEditPage = lazyRouteComponent(() => import('@/pages/admin/WorkspaceEditPage'), 'WorkspaceEditPage');
 const WorkspacesPage = lazyRouteComponent(() => import('@/pages/admin/WorkspacesPage'), 'WorkspacesPage');
 const ApiDocsPage = lazyRouteComponent(() => import('@/pages/ApiDocsPage'), 'ApiDocsPage');
@@ -48,11 +59,14 @@ const ApiDocsPage = lazyRouteComponent(() => import('@/pages/ApiDocsPage'), 'Api
  *      │  ├─ /           Dashboard
  *      │  ├─ /account/security, /account/profiles, /api-docs
  *      │  └─ /admin      AdminLayout (section nav + permission guard)
- *      │     ├─ dashboard
+ *      │     ├─ dashboard, reports
  *      │     ├─ users, groups, groups/new, groups/$groupId, roles, roles/new, roles/$roleId
  *      │     ├─ auth-providers, auth-providers/new/$kind, auth-providers/$providerId, api-keys
  *      │     ├─ workspaces, workspaces/new, workspaces/registry, workspaces/$workspaceId
- *      │     ├─ sessions, sessions/$sessionId, audit
+ *      │     ├─ sessions, sessions/$sessionId, recordings, recordings/storage, recordings/$recordingId
+ *      │     ├─ network → network/web-filters (+ new, $filterId), network/categories,
+ *      │     │  network/gateways (+ new, $gatewayId)
+ *      │     ├─ audit, log-forwarding
  *      │     └─ settings
  *      ├─ /sessions/$id  Embedded session view (full viewport, no shell)
  *      └─ /login         Continue to ?next= once signed in
@@ -99,6 +113,7 @@ const admin = <P extends string>(path: P, component: RouteComponent) =>
 
 const adminIndexRoute = admin('/', AdminIndexRedirect);
 const adminDashboardRoute = admin('dashboard', AdminDashboardPage);
+const adminReportsRoute = admin('reports', ReportsPage);
 const adminUsersRoute = admin('users', UsersPage);
 const adminGroupsRoute = admin('groups', GroupsPage);
 const adminGroupNewRoute = admin('groups/new', GroupEditPage);
@@ -116,7 +131,19 @@ const adminRegistryRoute = admin('workspaces/registry', RegistryPage);
 const adminWorkspaceEditRoute = admin('workspaces/$workspaceId', WorkspaceEditPage);
 const adminSessionsRoute = admin('sessions', AdminSessionsPage);
 const adminSessionDetailRoute = admin('sessions/$sessionId', AdminSessionDetailPage);
+const adminRecordingsRoute = admin('recordings', RecordingsPage);
+const adminRecordingStorageRoute = admin('recordings/storage', RecordingStoragePage);
+const adminRecordingDetailRoute = admin('recordings/$recordingId', RecordingDetailPage);
+const adminNetworkRoute = admin('network', NetworkIndexRedirect);
+const adminWebFiltersRoute = admin('network/web-filters', WebFiltersPage);
+const adminWebFilterNewRoute = admin('network/web-filters/new', WebFilterEditPage);
+const adminWebFilterEditRoute = admin('network/web-filters/$filterId', WebFilterEditPage);
+const adminWebCategoriesRoute = admin('network/categories', WebCategoriesPage);
+const adminGatewaysRoute = admin('network/gateways', EgressGatewaysPage);
+const adminGatewayNewRoute = admin('network/gateways/new', EgressGatewayEditPage);
+const adminGatewayEditRoute = admin('network/gateways/$gatewayId', EgressGatewayEditPage);
 const adminAuditRoute = admin('audit', AuditPage);
+const adminLogForwardingRoute = admin('log-forwarding', LogForwardingPage);
 const adminSettingsRoute = admin('settings', SettingsPage);
 
 const sessionViewRoute = createRoute({
@@ -142,6 +169,7 @@ const routeTree = rootRoute.addChildren([
       adminRoute.addChildren([
         adminIndexRoute,
         adminDashboardRoute,
+        adminReportsRoute,
         adminUsersRoute,
         adminGroupsRoute,
         adminGroupNewRoute,
@@ -159,7 +187,19 @@ const routeTree = rootRoute.addChildren([
         adminWorkspaceEditRoute,
         adminSessionsRoute,
         adminSessionDetailRoute,
+        adminRecordingsRoute,
+        adminRecordingStorageRoute,
+        adminRecordingDetailRoute,
+        adminNetworkRoute,
+        adminWebFiltersRoute,
+        adminWebFilterNewRoute,
+        adminWebFilterEditRoute,
+        adminWebCategoriesRoute,
+        adminGatewaysRoute,
+        adminGatewayNewRoute,
+        adminGatewayEditRoute,
         adminAuditRoute,
+        adminLogForwardingRoute,
         adminSettingsRoute,
       ]),
     ]),

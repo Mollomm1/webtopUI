@@ -52,6 +52,51 @@ Durations use Go syntax: `90s`, `15m`, `6h`, `168h`.
 | `docker.image_check_interval` | `WEBTOPUI_IMAGE_CHECK_INTERVAL` | `6h` | How often installed images are compared with their registry digest to show *Update available*. `0` disables the checks. |
 | `docker.bind_mount_roots` | `WEBTOPUI_BIND_MOUNT_ROOTS` | *(none)* | Comma-separated host directories that volume mappings may bind-mount from, e.g. `/srv/home` for a mapping `/srv/home/{username}` → `/config/Documents`. Paths are on the Docker host. Empty allows only named Docker volumes. |
 
+## Egress control
+
+Sessions with a web filter or an egress gateway get an internal Docker
+network with no route out. Their only ways out are the manager's filtering
+HTTP proxy and its DNS resolver, at the manager's address on that network.
+See [ADR 0018](adr/0018-egress-proxy-and-web-filtering.md) and
+[ADR 0019](adr/0019-egress-gateways.md).
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `egress.listen` | `WEBTOPUI_EGRESS_LISTEN` | `:3128` | Filtering HTTP/HTTPS proxy. Only addresses of registered session containers may use it. Never publish this port. Empty disables web filtering and egress gateways: sessions that need them fail to launch. |
+| `egress.dns_listen` | `WEBTOPUI_EGRESS_DNS_LISTEN` | `:53` | Filtering DNS resolver (UDP and TCP) for those sessions. |
+| `egress.allowed_networks` | `WEBTOPUI_EGRESS_ALLOWED_NETWORKS` | *(none)* | Comma-separated private CIDRs that every filtered session may reach through the proxy (intranet sites). Private (RFC 1918, CGNAT, ULA) and special-use (`198.18.0.0/15`, `192.0.0.0/24`) addresses are refused unless listed here or in a filter. Loopback, link-local, the session network pool and the manager's own Docker networks always are. |
+| `egress.gluetun_image` | `WEBTOPUI_GLUETUN_IMAGE` | `qmcgaw/gluetun:v3.41.3` | Image of VPN gateway containers. |
+
+- **DNS port**: binding port 53 needs root or `CAP_NET_BIND_SERVICE`. The
+  manager image runs as root. Without the port, DNS filtering is off, the
+  proxy still filters, and a warning is logged.
+- **HTTPS inspection CA**: generated on first use in
+  `<data_dir>/egress/ca.crt` and `ca.key` (0600). Sessions whose filter
+  inspects HTTPS trust it automatically. Admins can download the
+  certificate at `GET /api/v1/admin/egress/ca.crt`. Deleting the files
+  makes a new CA, which only sessions launched afterwards trust.
+- **Category imports** download the archive from the manager, through
+  `HTTPS_PROXY` when set, and unpack it under `<data_dir>/egress`. A full
+  UT1 import is about 5.8 million domains and 700 MB of database space,
+  and needs about twice that while it replaces the previous import.
+
+## Usage and metrics
+
+| YAML | Environment | Default | Description |
+|---|---|---|---|
+| `usage.timezone` | `WEBTOPUI_USAGE_TIMEZONE` | `UTC` | IANA time zone in which usage days, weeks (from Monday) and months begin, for limits and the day report. |
+| `metrics.token` | `WEBTOPUI_METRICS_TOKEN` | *(none)* | Bearer token for Prometheus at `GET /metrics` (at least 16 characters). Without it, only logins and API keys with `metrics.view` can read the metrics. |
+
+Example Prometheus job:
+
+```yaml
+scrape_configs:
+  - job_name: webtopui
+    scheme: https
+    authorization: { credentials_file: /etc/prometheus/webtopui-token }
+    static_configs: [{ targets: ["webtop.example.com"] }]
+```
+
 ## Bootstrap, security, logging
 
 | YAML | Environment | Default | Description |
@@ -101,7 +146,13 @@ Per-session behaviour is not configured here but in the admin console:
   disconnect;
 - sharing (off, view, control; links; guest links; maximum lifetime);
 - streaming (encoder, frame rate and bitrate caps, second screen);
-- watermark, internet access and `require_2fa`.
+- watermark, internet access and `require_2fa`;
+- web filter and egress gateway (the filter or gateway a session uses, and
+  whether users may pick a gateway at launch);
+- recording (on/off, retention in days, the "this session is recorded"
+  notice);
+- usage limits (hours per day, week, month and in total; per user or as a
+  shared group pool), see [ADR 0022](adr/0022-usage-accounting-and-limits.md).
 
 The **Policies** reference in the console lists every setting with its range
 and where it may be set. A workspace setting wins over group settings; among groups the
@@ -111,7 +162,9 @@ The resolved policy is frozen when a session launches. See
 
 GPU acceleration and Wayland are set per workspace too, in its **Graphics**
 card; the host needs the GPU drivers (see
-[install.md](install.md#gpu-acceleration-and-wayland)).
+[install.md](install.md#gpu-acceleration-and-wayland)). So are the container
+runtime (gVisor `runsc`, Sysbox `sysbox-runc`) and Docker in Docker, in its
+**Isolation** card (see [install.md](install.md#sandboxed-runtimes-gvisor-sysbox)).
 
 ## Sign-in providers, roles, API keys, branding
 
@@ -129,3 +182,22 @@ in this file:
 - **Branding** (product name, page title, logo, primary colour, login
   notice): *Admin → Settings → Branding*. The PWA manifest
   (`/manifest.webmanifest`) follows it.
+- **Web filters and categories**: *Admin → Network → Web filters*. See
+  [ADR 0018](adr/0018-egress-proxy-and-web-filtering.md).
+- **Egress gateways** (VPN through gluetun, or an upstream proxy):
+  *Admin → Network → Egress gateways*. See [ADR 0019](adr/0019-egress-gateways.md).
+- **Recording storage** (data volume or an S3-compatible bucket, path
+  template, segment length, frame rate): *Admin → Recordings → Storage*.
+  Most S3-compatible stores other than AWS need *path-style* addressing. The
+  endpoint defaults to AWS for the region. *Test* writes and deletes a small
+  object under `.webtopui-test/`. Path templates take `{username}`,
+  `{user_id}`, `{session_id}`, `{workspace}`, `{date}`, `{yyyy}`, `{mm}`,
+  `{dd}`, `{seq}` and `{recording_id}`. See
+  [ADR 0020](adr/0020-session-recording.md).
+- **Log forwarding** (SIEM sinks: syslog RFC 5424 over UDP, TCP or TLS;
+  Splunk HEC; HTTP webhook): *Admin → Log forwarding*, with `siem.manage`.
+  Delivery is at least once, so deduplicate on `type` + `id`. Syslog over UDP
+  has no acknowledgement and caps messages at 8 KiB. HTTP sinks with `hmac`
+  send `X-Webtopui-Signature: sha256=<hex HMAC-SHA256 of the body>`.
+  `tls_skip_verify` is for testing only. See
+  [ADR 0021](adr/0021-siem-forwarding.md).

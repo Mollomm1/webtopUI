@@ -457,20 +457,31 @@ func TestLogoutClosesStreams(t *testing.T) {
 		_, msg, err := c.Read(ctx)
 		return err == nil && string(msg) == "ping"
 	}
+	// The proxy closes a cancelled stream asynchronously: a message sent
+	// right after the cancel may still make the round trip.
+	closes := func(c *websocket.Conn) bool {
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if !alive(c) {
+				return true
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return false
+	}
 
 	first, second := dial("login-alice"), dial("login-alice-2")
 	if !alive(first) || !alive(second) || e.g.tracker.Count(sidA) != 2 {
 		t.Fatalf("streams not established (count %d)", e.g.tracker.Count(sidA))
 	}
 	e.g.ForgetLogin("login-alice")
-	if alive(first) {
+	if !closes(first) {
 		t.Error("stream of the ended login still open")
 	}
 	if !alive(second) {
 		t.Error("stream of another login was closed")
 	}
 	e.g.ForgetUser("alice", "")
-	if alive(second) {
+	if !closes(second) {
 		t.Error("ForgetUser left a stream open")
 	}
 }

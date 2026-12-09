@@ -89,3 +89,48 @@ export type MappingInput = Schemas['MappingInput'];
 export type AuditEntry = Schemas['AuditEntry'];
 export type AuditPage = Schemas['AuditPage'];
 export type Stats = Schemas['Stats'];
+
+/* ---------- Phase 3: security & compliance ---------- */
+
+export type TestResult = Schemas['TestResult'];
+export type UsagePeriod = Schemas['UsagePeriod'];
+export type UsageLimit = Schemas['UsageLimit'];
+export type UsageStatus = Schemas['UsageStatus'];
+
+export type WebFilterAction = Schemas['WebFilterAction'];
+export type WebFilterPolicy = Schemas['WebFilterPolicy'];
+export type WebFilterPolicyInput = Schemas['WebFilterPolicyInput'];
+export type WebFilterDecision = Schemas['WebFilterDecision'];
+export type WebCategory = Schemas['WebCategory'];
+export type WebCategoryInput = Schemas['WebCategoryInput'];
+export type WebCategoryDetail = Schemas['WebCategoryDetail'];
+export type WebCategoryImport = Schemas['WebCategoryImport'];
+export type WebCategoryImportRequest = Schemas['WebCategoryImportRequest'];
+export type WebCategoryList = Schemas['WebCategoryList'];
+
+export type EgressGatewayKind = Schemas['EgressGatewayKind'];
+export type EgressGatewayStatus = Schemas['EgressGatewayStatus'];
+export type EgressGateway = Schemas['EgressGateway'];
+export type EgressGatewayInput = Schemas['EgressGatewayInput'];
+export type EgressChoice = Schemas['EgressChoice'];
+
+export type RecordingStatus = Schemas['RecordingStatus'];
+export type Recording = Schemas['Recording'];
+export type RecordingPage = Schemas['RecordingPage'];
+export type RecordingLink = Schemas['RecordingLink'];
+export type RecordingStorage = Schemas['RecordingStorage'];
+export type RecordingStorageInput = Schemas['RecordingStorageInput'];
+
+export type SiemSinkKind = Schemas['SiemSinkKind'];
+export type SiemSinkConfig = Schemas['SiemSinkConfig'];
+export type SiemSink = Schemas['SiemSink'];
+export type SiemSinkInput = Schemas['SiemSinkInput'];
+
+export type UsageReportRow = Schemas['UsageReportRow'];
+export type UsageReport = Schemas['UsageReport'];
+export type ConcurrencyPoint = Schemas['ConcurrencyPoint'];
+export type ConcurrencyReport = Schemas['ConcurrencyReport'];
+
+export type DockerRuntime = Schemas['DockerRuntime'];
+export type CommitRequest = Schemas['CommitRequest'];
+export type ImageJob = Schemas['ImageJob'];

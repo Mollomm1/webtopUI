@@ -1661,6 +1661,681 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A small JPEG screenshot of a running session.
+         * @description For the owner, share participants and callers with `sessions.view`.
+         *     Taken at most every 20 seconds; answers 404 while the session is not
+         *     ready or its image cannot take screenshots (Selkies before 2.3).
+         */
+        get: operations["getSessionThumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current user's running time against their usage limits. */
+        get: operations["getMyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/web-filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web filter policies.
+         * @description Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view` (policy editors list them).
+         */
+        get: operations["listWebFilters"];
+        put?: never;
+        /**
+         * Create a web filter policy.
+         * @description Requires `network.manage`.
+         */
+        post: operations["createWebFilter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/web-filters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A web filter policy.
+         * @description Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+         */
+        get: operations["getWebFilter"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a web filter policy.
+         * @description Requires `network.manage`. Answers 409 `in_use` while system, group or workspace settings use it.
+         */
+        delete: operations["deleteWebFilter"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a web filter policy.
+         * @description Requires `network.manage`. Fields left out are unchanged. Running
+         *     sessions pick up the change within seconds (proxy and DNS); browser
+         *     policies written into sessions apply to sessions launched afterwards.
+         */
+        patch: operations["updateWebFilter"];
+        trace?: never;
+    };
+    "/admin/web-filters/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What the policy decides for a URL or domain.
+         * @description Requires `network.manage`.
+         */
+        post: operations["testWebFilter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/web-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web categories (imported lists and custom ones) and the state of the list import.
+         * @description Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+         */
+        get: operations["listWebCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/web-categories/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download a category list archive (UT1 format) and replace the imported categories.
+         * @description Requires `network.manage`. Runs in the background; poll
+         *     `GET /admin/web-categories` for `import`. Custom categories are kept.
+         */
+        post: operations["importWebCategories"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/web-categories/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A category and (some of) its domains.
+         * @description Requires `network.manage`.
+         */
+        get: operations["getWebCategory"];
+        /**
+         * Create or replace a custom category.
+         * @description Requires `network.manage`. Imported (list) categories cannot be edited.
+         */
+        put: operations["putWebCategory"];
+        post?: never;
+        /**
+         * Delete a category.
+         * @description Requires `network.manage`.
+         */
+        delete: operations["deleteWebCategory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/egress/ca.crt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The certificate of the HTTPS inspection CA (PEM).
+         * @description Requires `network.manage` or `settings.view`. Sessions with HTTPS inspection trust it automatically.
+         */
+        get: operations["getEgressCA"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/egress-gateways": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Egress gateways (VPN and proxy) with their status.
+         * @description Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+         */
+        get: operations["listEgressGateways"];
+        put?: never;
+        /**
+         * Create an egress gateway.
+         * @description Requires `network.manage`. A gluetun gateway starts its container in the background.
+         */
+        post: operations["createEgressGateway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/egress-gateways/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * An egress gateway.
+         * @description Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+         */
+        get: operations["getEgressGateway"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an egress gateway.
+         * @description Requires `network.manage`. Answers 409 `in_use` while settings or running sessions use it.
+         */
+        delete: operations["deleteEgressGateway"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an egress gateway.
+         * @description Requires `network.manage`. Fields left out are unchanged; secret
+         *     fields left out keep their value. A gluetun gateway is recreated when
+         *     its configuration changes.
+         */
+        patch: operations["updateEgressGateway"];
+        trace?: never;
+    };
+    "/admin/egress-gateways/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the gateway now (reachability and public address).
+         * @description Requires `network.manage`.
+         */
+        post: operations["checkEgressGateway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/egress-gateways/{id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recreate a gluetun gateway's container.
+         * @description Requires `network.manage`. Sessions using it lose their connections while it reconnects.
+         */
+        post: operations["restartEgressGateway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session recordings, newest first.
+         * @description Requires `recordings.view`.
+         */
+        get: operations["listRecordings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recordings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A recording.
+         * @description Requires `recordings.view`.
+         */
+        get: operations["getRecording"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a recording's video (its record stays, marked deleted).
+         * @description Requires `recordings.manage`. Audited.
+         */
+        delete: operations["deleteRecording"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recordings/{id}/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A short-lived URL to stream the video in the browser.
+         * @description Requires `recordings.view`. Audited as `recording.play`. The URL
+         *     works for one hour and only for the same caller (login cookie or API key).
+         */
+        post: operations["playRecording"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recordings/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A short-lived URL that downloads the MP4 file.
+         * @description Requires `recordings.download`. Audited as `recording.download`.
+         */
+        post: operations["downloadRecording"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recordings/media/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The video of a recording (from a play or download link).
+         * @description Supports HTTP range requests. The caller must be the one that asked
+         *     for the link (same login or API key).
+         */
+        get: operations["getRecordingMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recording-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where recordings are stored and how they are cut.
+         * @description Requires `recordings.manage` or `settings.view`.
+         */
+        get: operations["getRecordingStorage"];
+        /**
+         * Change where new recordings are stored.
+         * @description Requires `recordings.manage`. Existing recordings stay where they are. A secret key left out keeps its value.
+         */
+        put: operations["putRecordingStorage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/recording-storage/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write, read and delete a small object with the given settings.
+         * @description Requires `recordings.manage`. A secret key left out uses the saved one.
+         */
+        post: operations["testRecordingStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/siem-sinks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Log forwarding sinks with their delivery status.
+         * @description Requires `siem.manage` or `settings.view`.
+         */
+        get: operations["listSiemSinks"];
+        put?: never;
+        /**
+         * Create a sink. It receives events from now on.
+         * @description Requires `siem.manage`.
+         */
+        post: operations["createSiemSink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/siem-sinks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A sink.
+         * @description Requires `siem.manage` or `settings.view`.
+         */
+        get: operations["getSiemSink"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a sink.
+         * @description Requires `siem.manage`.
+         */
+        delete: operations["deleteSiemSink"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a sink.
+         * @description Requires `siem.manage`. Fields left out are unchanged; a secret left out keeps its value.
+         */
+        patch: operations["updateSiemSink"];
+        trace?: never;
+    };
+    "/admin/siem-sinks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one test event to the sink now.
+         * @description Requires `siem.manage`.
+         */
+        post: operations["testSiemSink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reports/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Running time and sessions in a period, grouped.
+         * @description Requires `reports.view`. Running time counts while sessions are ready
+         *     (not paused or stopped), clipped to the period. `format=csv` returns
+         *     the same rows as CSV.
+         */
+        get: operations["getUsageReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reports/concurrency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peak and average number of running sessions per hour or day.
+         * @description Requires `reports.view`. `format=csv` returns the same points as CSV.
+         */
+        get: operations["getConcurrencyReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A user's running time against their usage limits.
+         * @description Requires `users.view`.
+         */
+        get: operations["getUserUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/docker-runtimes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OCI runtimes a workspace may use, and whether Docker has them.
+         * @description Requires `workspaces.view`.
+         */
+        get: operations["listDockerRuntimes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions/{id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save a session's container as a new image (docker commit), optionally push it and add a workspace.
+         * @description Requires `sessions.exec` and `workspaces.manage`. Runs in the
+         *     background; poll `GET /admin/image-jobs/{id}`. webtopUI's own files
+         *     and the session's credentials are left out of the image; files the
+         *     user created outside mounted volumes are included. Audited.
+         */
+        post: operations["commitSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/image-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Progress of a commit (and push).
+         * @description Requires `workspaces.manage`. Jobs are kept in memory until the manager restarts.
+         */
+        get: operations["getImageJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1927,10 +2602,10 @@ export interface components {
         PolicyDefinition: {
             key: string;
             /** @enum {string} */
-            type: "bool" | "int" | "enum";
+            type: "bool" | "int" | "enum" | "ref";
             label: string;
             description: string;
-            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security */
+            /** @description UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits */
             category: string;
             /** @description Display unit for int values, e.g. "seconds" */
             unit?: string;
@@ -1941,6 +2616,13 @@ export interface components {
             max?: number;
             /** @description When set, 0 is allowed besides min..max and means this (e.g. "No cap") */
             zero_label?: string;
+            /**
+             * @description ref settings: what the value (an id, or empty) points to: a web filter policy or an egress gateway
+             * @enum {string}
+             */
+            ref?: "web_filter" | "egress_gateway";
+            /** @description ref settings: what the empty value means (e.g. "No filtering") */
+            none_label?: string;
             scopes: ("system" | "group" | "workspace")[];
             /** @description May be overridden per launch through `CreateSessionRequest.policy_overrides` */
             launch: boolean;
@@ -2249,6 +2931,10 @@ export interface components {
             gpu_device: string;
             /** @description Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack */
             force_wayland: boolean;
+            /** @description OCI runtime of the session containers: empty (Docker default), runsc (gVisor), sysbox-runc or kata. See GET /admin/docker-runtimes */
+            runtime: string;
+            /** @description Start a Docker daemon inside the session (sysbox-runc only) */
+            docker_in_docker: boolean;
             enabled: boolean;
             /** @description Left out of the catalog (still launchable through the API) */
             hidden: boolean;
@@ -2286,6 +2972,8 @@ export interface components {
             /** @description Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default */
             gpu_device?: string;
             force_wayland?: boolean;
+            runtime?: string;
+            docker_in_docker?: boolean;
             enabled?: boolean;
             hidden?: boolean;
             banner?: components["schemas"]["Banner"];
@@ -2330,6 +3018,15 @@ export interface components {
             profile_mode: components["schemas"]["ProfileMode"];
             /** @description The user already has a persistent profile of this workspace */
             profile_exists: boolean;
+            /** @description Sessions of this workspace are recorded */
+            recording: boolean;
+            /** @description Egress gateways the user may pick at launch (empty when they cannot choose) */
+            egress_gateways: components["schemas"]["EgressChoice"][];
+            /**
+             * Format: uuid
+             * @description Gateway used when the user does not pick one (null: direct)
+             */
+            egress_default: string | null;
         };
         /** @enum {string} */
         SessionState: "requested" | "pulling" | "creating" | "starting" | "ready" | "stopping" | "stopped" | "paused" | "terminating" | "terminated" | "error";
@@ -2397,6 +3094,18 @@ export interface components {
             launch_values: {
                 [key: string]: string;
             };
+            /** @description The session's screen is recorded */
+            recording: boolean;
+            /** @description Tell the user the session is recorded */
+            recording_notice: boolean;
+            /** @description Web traffic goes through a web filter policy */
+            web_filtered: boolean;
+            /** @description Name of the egress gateway the session's traffic leaves through */
+            egress_gateway: string | null;
+            /** @description OCI runtime (empty: Docker default) */
+            runtime: string;
+            /** @description GET /sessions/{id}/thumbnail works for this session */
+            screenshot: boolean;
             /** @description Resolved policy frozen at launch */
             policy?: components["schemas"]["PolicyValues"];
         };
@@ -2422,6 +3131,11 @@ export interface components {
             user_id?: string;
             /** @description Per-launch policy values (keys with `launch` = true; needs sessions.launch_for_user) */
             policy_overrides?: components["schemas"]["PolicyValues"];
+            /**
+             * Format: uuid
+             * @description Egress gateway to use, one of CatalogItem.egress_gateways (users with the egress_user_choice setting)
+             */
+            egress_gateway_id?: string;
         };
         ConnectResponse: {
             /** @description Open in a new tab or an iframe */
@@ -2512,6 +3226,8 @@ export interface components {
             session: components["schemas"]["Session"];
             participants: components["schemas"]["Share"][];
             events: components["schemas"]["SessionEvent"][];
+            /** @description Only for callers with recordings.view */
+            recordings: components["schemas"]["Recording"][];
         };
         ShadowRequest: {
             mode: components["schemas"]["ShareMode"];
@@ -2627,6 +3343,431 @@ export interface components {
             launches_per_day: components["schemas"]["LaunchesPerDay"][];
             top_workspaces: components["schemas"]["TopWorkspace"][];
         };
+        TestResult: {
+            ok: boolean;
+            message: string;
+            latency_ms?: number;
+        };
+        /** @enum {string} */
+        UsagePeriod: "day" | "week" | "month" | "total";
+        UsageLimit: {
+            period: components["schemas"]["UsagePeriod"];
+            /** @description 0 = no limit */
+            limit_seconds: number;
+            used_seconds: number;
+            /** @description null without a limit */
+            remaining_seconds: number | null;
+            /**
+             * Format: date-time
+             * @description Start of the next period (null for total)
+             */
+            resets_at: string | null;
+        };
+        UsageStatus: {
+            /**
+             * @description Whose running time counts: the user's own, or every member of the group whose settings set the limits
+             * @enum {string}
+             */
+            scope: "user" | "group";
+            /** @description The group whose members share the limits (empty for scope user) */
+            pool: string;
+            /** @description Time zone of the day, week and month periods */
+            timezone: string;
+            /** @description All four periods; limit_seconds is 0 where there is no limit */
+            limits: components["schemas"]["UsageLimit"][];
+            /** @description A limit is used up; launches are refused */
+            exceeded: boolean;
+        };
+        /** @enum {string} */
+        WebFilterAction: "allow" | "deny";
+        WebFilterPolicy: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            default_action: components["schemas"]["WebFilterAction"];
+            /** @description Always allowed. A domain matches itself and its subdomains (example.com matches www.example.com); with inspect_tls a rule may carry a path (example.com/docs) */
+            allow_domains: string[];
+            /** @description Always blocked unless allowed (allow rules win) */
+            deny_domains: string[];
+            /** @description Blocked categories */
+            categories: string[];
+            /** @description Force SafeSearch on Google, Bing and DuckDuckGo and restricted mode on YouTube */
+            safe_search: boolean;
+            /** @description Decrypt HTTPS with the webtopUI inspection CA, so path rules and block pages work for HTTPS */
+            inspect_tls: boolean;
+            /** @description Never decrypted (banking, pinned apps) */
+            tls_bypass_domains: string[];
+            /** @description Private address ranges (CIDR) sessions may reach through the proxy, besides WEBTOPUI_EGRESS_ALLOWED_NETWORKS */
+            allowed_networks: string[];
+            /** @description Log allowed requests as session events too (blocked ones always are) */
+            log_allowed: boolean;
+            /** @description Shown on the block page */
+            block_message: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        WebFilterPolicyInput: {
+            name?: string;
+            description?: string;
+            default_action?: components["schemas"]["WebFilterAction"];
+            allow_domains?: string[];
+            deny_domains?: string[];
+            categories?: string[];
+            safe_search?: boolean;
+            inspect_tls?: boolean;
+            tls_bypass_domains?: string[];
+            allowed_networks?: string[];
+            log_allowed?: boolean;
+            block_message?: string;
+        };
+        WebFilterDecision: {
+            host: string;
+            action: components["schemas"]["WebFilterAction"];
+            /**
+             * @description Which part of the policy decided
+             * @enum {string}
+             */
+            reason: "allow_list" | "deny_list" | "category" | "default";
+            /** @description The matching domain rule or category */
+            rule: string;
+            /** @description Categories the host is listed in */
+            categories: string[];
+            /** @description Host the request is sent to instead to force SafeSearch */
+            safe_search_host: string | null;
+        };
+        WebCategory: {
+            name: string;
+            label: string;
+            description: string;
+            /**
+             * @description list: imported from a category list archive; custom: edited here
+             * @enum {string}
+             */
+            source: "list" | "custom";
+            domain_count: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        WebCategoryInput: {
+            label?: string;
+            description?: string;
+            domains: string[];
+        };
+        WebCategoryDetail: {
+            category: components["schemas"]["WebCategory"];
+            domains: string[];
+        };
+        WebCategoryImport: {
+            /** @enum {string} */
+            state: "idle" | "running" | "done" | "failed";
+            url: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description Categories imported so far */
+            categories: number;
+            /** @description Domains imported so far */
+            domains: number;
+            error: string;
+        };
+        WebCategoryImportRequest: {
+            /** @description A .tar.gz in the UT1 layout (<category>/domains). Default: the UT1 blacklists of Université Toulouse Capitole */
+            url?: string;
+            /** @description Import only these categories (empty = all) */
+            only?: string[];
+        };
+        WebCategoryList: {
+            categories: components["schemas"]["WebCategory"][];
+            import: components["schemas"]["WebCategoryImport"];
+        };
+        /**
+         * @description gluetun: a VPN client container (WireGuard or OpenVPN, any provider gluetun supports) run by webtopUI; proxy: an existing HTTP, HTTPS or SOCKS5 proxy
+         * @enum {string}
+         */
+        EgressGatewayKind: "gluetun" | "proxy";
+        /** @enum {string} */
+        EgressGatewayStatus: "unknown" | "starting" | "healthy" | "unhealthy" | "disabled" | "error";
+        EgressGateway: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            kind: components["schemas"]["EgressGatewayKind"];
+            enabled: boolean;
+            /** @description Members of group_ids may pick it at launch (with the egress_user_choice setting) */
+            user_selectable: boolean;
+            group_ids: string[];
+            /** @description gluetun: environment, e.g. VPN_SERVICE_PROVIDER, VPN_TYPE, SERVER_COUNTRIES */
+            env: {
+                [key: string]: string;
+            };
+            /** @description gluetun: names of the stored secret variables (values are never returned) */
+            secret_env_keys: string[];
+            /** @description gluetun: image (empty: WEBTOPUI_GLUETUN_IMAGE) */
+            image: string;
+            /** @description proxy: http://, https:// or socks5:// URL without credentials */
+            proxy_url: string;
+            proxy_username: string;
+            proxy_password_set: boolean;
+            status: components["schemas"]["EgressGatewayStatus"];
+            status_message: string;
+            /** @description Address the internet sees (empty until checked) */
+            public_ip: string;
+            /** Format: date-time */
+            checked_at: string | null;
+            sessions_running: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        EgressGatewayInput: {
+            name?: string;
+            description?: string;
+            kind?: components["schemas"]["EgressGatewayKind"];
+            enabled?: boolean;
+            user_selectable?: boolean;
+            group_ids?: string[];
+            env?: {
+                [key: string]: string;
+            };
+            /** @description gluetun: secret variables, e.g. WIREGUARD_PRIVATE_KEY, OPENVPN_PASSWORD. Replaces the stored set; a key sent with an empty value keeps its stored value */
+            secret_env?: {
+                [key: string]: string;
+            };
+            image?: string;
+            proxy_url?: string;
+            proxy_username?: string;
+            /** @description Leave out to keep the stored one */
+            proxy_password?: string | null;
+        };
+        EgressChoice: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+        };
+        /** @enum {string} */
+        RecordingStatus: "recording" | "processing" | "available" | "failed" | "deleted";
+        Recording: {
+            /** Format: uuid */
+            id: string;
+            session_id: string;
+            /** Format: uuid */
+            user_id: string | null;
+            username: string;
+            workspace_name: string;
+            /** @description Segment number within the session, from 1 */
+            seq: number;
+            status: components["schemas"]["RecordingStatus"];
+            /** @enum {string} */
+            storage: "local" | "s3";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at: string | null;
+            duration_ms: number;
+            frames: number;
+            size_bytes: number;
+            width: number;
+            height: number;
+            error: string;
+            /**
+             * Format: date-time
+             * @description Deleted after this (recording_retention_days)
+             */
+            expires_at: string | null;
+            /** Format: date-time */
+            deleted_at: string | null;
+        };
+        RecordingPage: {
+            items: components["schemas"]["Recording"][];
+            total: number;
+        };
+        RecordingLink: {
+            /** @description Relative URL of the video (GET; HTTP ranges supported) */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        RecordingS3: {
+            /** @description https://s3.example.com (empty: AWS for the region) */
+            endpoint: string;
+            region: string;
+            bucket: string;
+            access_key_id: string;
+            secret_set: boolean;
+            /** @description Path-style URLs (MinIO, most self-hosted stores) */
+            path_style: boolean;
+        };
+        RecordingStorage: {
+            /** @enum {string} */
+            backend: "local" | "s3";
+            /** @description Where local recordings go (data directory; read-only) */
+            local_path: string;
+            s3: components["schemas"]["RecordingS3"];
+            /** @description Object path of new recordings. Placeholders: {username} {user_id} {session_id} {workspace} {date} {yyyy} {mm} {dd} {seq} {recording_id} */
+            path_template: string;
+            /** @description A new file is started after this many minutes */
+            segment_minutes: number;
+            fps: number;
+        };
+        RecordingStorageInput: {
+            /** @enum {string} */
+            backend?: "local" | "s3";
+            s3?: {
+                endpoint?: string;
+                region?: string;
+                bucket?: string;
+                access_key_id?: string;
+                /** @description Leave out to keep the stored one */
+                secret_access_key?: string | null;
+                path_style?: boolean;
+            };
+            path_template?: string;
+            segment_minutes?: number;
+            fps?: number;
+        };
+        /** @enum {string} */
+        SiemSinkKind: "syslog" | "splunk_hec" | "http";
+        SiemSinkConfig: {
+            /** @description syslog: host:port */
+            address?: string;
+            /**
+             * @description syslog transport (RFC 5424; TCP and TLS use octet counting, RFC 6587)
+             * @enum {string}
+             */
+            protocol?: "udp" | "tcp" | "tls";
+            /** @description splunk_hec: https://splunk:8088 (the event endpoint is added); http: the full URL events are POSTed to */
+            url?: string;
+            /** @description splunk_hec: index (empty: the token default) */
+            index?: string;
+            /** @description splunk_hec: source (default webtopui) */
+            source?: string;
+            /** @description splunk_hec: sourcetype (default webtopui:audit) */
+            sourcetype?: string;
+            /**
+             * @description http: how the secret is used: Authorization: Bearer, or an X-Webtopui-Signature HMAC-SHA256 of the body
+             * @enum {string}
+             */
+            auth?: "none" | "bearer" | "hmac";
+            /** @description Do not verify the server certificate (testing only) */
+            tls_skip_verify?: boolean;
+        };
+        SiemSink: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: components["schemas"]["SiemSinkKind"];
+            enabled: boolean;
+            config: components["schemas"]["SiemSinkConfig"];
+            secret_set: boolean;
+            /** @description Also forward session events (launches, state changes, blocked web requests), not only the audit log */
+            include_session_events: boolean;
+            sent_total: number;
+            /** @description Events not delivered yet */
+            pending: number;
+            /** Format: date-time */
+            last_success_at: string | null;
+            last_error: string;
+            /** Format: date-time */
+            last_error_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SiemSinkInput: {
+            name?: string;
+            kind?: components["schemas"]["SiemSinkKind"];
+            enabled?: boolean;
+            config?: components["schemas"]["SiemSinkConfig"];
+            /** @description Splunk HEC token or HTTP secret. Leave out to keep the stored one */
+            secret?: string | null;
+            include_session_events?: boolean;
+        };
+        UsageReportRow: {
+            /** @description Id of the user, workspace or group, the image reference, or the date */
+            key: string;
+            label: string;
+            /** @description Running time in the period */
+            seconds: number;
+            sessions: number;
+            users: number;
+        };
+        UsageReport: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            group_by: string;
+            rows: components["schemas"]["UsageReportRow"][];
+            total_seconds: number;
+            total_sessions: number;
+        };
+        ConcurrencyPoint: {
+            /**
+             * Format: date-time
+             * @description Start of the bucket
+             */
+            t: string;
+            peak: number;
+            avg: number;
+        };
+        ConcurrencyReport: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /** @enum {string} */
+            bucket: "hour" | "day";
+            points: components["schemas"]["ConcurrencyPoint"][];
+            peak: number;
+            /** Format: date-time */
+            peak_at: string | null;
+        };
+        DockerRuntime: {
+            /** @description Value of Workspace.runtime (empty: Docker default, usually runc) */
+            name: string;
+            label: string;
+            description: string;
+            /** @description Docker on this host has it */
+            available: boolean;
+            /** @description Sessions may run Docker inside with this runtime */
+            docker_in_docker: boolean;
+        };
+        CommitRequest: {
+            /** @description Reference of the new image, e.g. registry.example.com/team/dev-desktop:2026-12 */
+            image: string;
+            /** @description Push the image to its registry */
+            push?: boolean;
+            registry_username?: string;
+            registry_password?: string;
+            /** @description Add a workspace that launches the new image */
+            create_workspace?: boolean;
+            workspace_name?: string;
+        };
+        ImageJob: {
+            id: string;
+            session_id: string;
+            image: string;
+            /** @enum {string} */
+            state: "running" | "done" | "failed";
+            /** @description committing, cleaning, pushing, creating workspace, done */
+            step: string;
+            error: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            image_id: string;
+            /** Format: uuid */
+            workspace_id: string | null;
+        };
     };
     responses: {
         /** @description Error */
@@ -2652,6 +3793,11 @@ export interface components {
         ResourceID: string;
         SessionID: string;
         ProviderSlug: string;
+        /** @description Start of the period (default: 30 days ago) */
+        ReportFrom: string;
+        /** @description End of the period (default: now; at most 400 days after from) */
+        ReportTo: string;
+        ReportFormat: "json" | "csv";
     };
     requestBodies: never;
     headers: never;
@@ -5070,6 +6216,1027 @@ export interface operations {
                     "application/json": components["schemas"]["Stats"];
                 };
             };
+        };
+    };
+    getSessionThumbnail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getMyUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageStatus"];
+                };
+            };
+        };
+    };
+    listWebFilters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebFilterPolicy"][];
+                };
+            };
+        };
+    };
+    createWebFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebFilterPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebFilterPolicy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getWebFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebFilterPolicy"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteWebFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateWebFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebFilterPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebFilterPolicy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    testWebFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A URL (https://example.com/path) or a bare domain */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebFilterDecision"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listWebCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebCategoryList"];
+                };
+            };
+        };
+    };
+    importWebCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebCategoryImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Import started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebCategoryImport"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getWebCategory: {
+        parameters: {
+            query?: {
+                /** @description Only domains containing this text */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebCategoryDetail"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    putWebCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebCategoryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebCategory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteWebCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getEgressCA: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PEM certificate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-pem-file": string;
+                };
+            };
+        };
+    };
+    listEgressGateways: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"][];
+                };
+            };
+        };
+    };
+    createEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressGatewayInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressGatewayInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    checkEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    restartEgressGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressGateway"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listRecordings: {
+        parameters: {
+            query?: {
+                session_id?: string;
+                user_id?: string;
+                /** @description Searches user and workspace names and session ids */
+                q?: string;
+                from?: string;
+                to?: string;
+                status?: components["schemas"]["RecordingStatus"];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingPage"];
+                };
+            };
+        };
+    };
+    getRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recording"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    playRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingLink"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    downloadRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingLink"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getRecordingMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MP4 video */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": string;
+                };
+            };
+            /** @description Partial content */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getRecordingStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingStorage"];
+                };
+            };
+        };
+    };
+    putRecordingStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingStorageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingStorage"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    testRecordingStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingStorageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+        };
+    };
+    listSiemSinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiemSink"][];
+                };
+            };
+        };
+    };
+    createSiemSink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiemSinkInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiemSink"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getSiemSink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiemSink"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteSiemSink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateSiemSink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiemSinkInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiemSink"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    testSiemSink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getUsageReport: {
+        parameters: {
+            query?: {
+                /** @description Start of the period (default: 30 days ago) */
+                from?: components["parameters"]["ReportFrom"];
+                /** @description End of the period (default: now; at most 400 days after from) */
+                to?: components["parameters"]["ReportTo"];
+                group_by?: "user" | "workspace" | "image" | "group" | "day";
+                format?: components["parameters"]["ReportFormat"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReport"];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getConcurrencyReport: {
+        parameters: {
+            query?: {
+                /** @description Start of the period (default: 30 days ago) */
+                from?: components["parameters"]["ReportFrom"];
+                /** @description End of the period (default: now; at most 400 days after from) */
+                to?: components["parameters"]["ReportTo"];
+                bucket?: "hour" | "day";
+                format?: components["parameters"]["ReportFormat"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConcurrencyReport"];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getUserUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageStatus"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listDockerRuntimes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DockerRuntime"][];
+                };
+            };
+        };
+    };
+    commitSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageJob"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getImageJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageJob"];
+                };
+            };
+            404: components["responses"]["Error"];
         };
     };
 }

@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/select';
 import { BannerAlert } from './BannerAlert';
 import { FieldError } from './ErrorAlert';
 import { FormField } from './FormField';
+import { RecordingNotice } from './RecordingNotice';
 import { WorkspaceThumb } from './WorkspaceThumb';
 
 /** True when launching `item` needs the options dialog first. */
@@ -17,8 +18,16 @@ export function needsLaunchOptions(item: CatalogItem): boolean {
   return (
     (item.launch_form?.length ?? 0) > 0 ||
     (item.network_choice === 'user' && (item.networks?.length ?? 0) > 0) ||
-    item.profile_mode === 'opt_in'
+    item.profile_mode === 'opt_in' ||
+    (item.egress_gateways?.length ?? 0) > 0
   );
+}
+
+/** '' = no egress_gateway_id: the default gateway (or direct). */
+function initialGateway(item: CatalogItem): string {
+  const choices = item.egress_gateways ?? [];
+  if (item.egress_default && choices.some((g) => g.id === item.egress_default)) return item.egress_default;
+  return '';
 }
 
 function initialValue(f: LaunchField): string {
@@ -71,6 +80,9 @@ function LaunchOptionsForm({
   );
   const [network, setNetwork] = useState(networks[0] ?? '');
   const [keepProfile, setKeepProfile] = useState(item.profile_exists);
+  const gateways = item.egress_gateways ?? [];
+  const defaultListed = !!item.egress_default && gateways.some((g) => g.id === item.egress_default);
+  const [gateway, setGateway] = useState(() => initialGateway(item));
   const [submitted, setSubmitted] = useState(false);
   const errors = validate(fields, values);
 
@@ -82,6 +94,7 @@ function LaunchOptionsForm({
     if (fields.length > 0) extras.launch_values = values;
     if (networks.length > 0) extras.network = network;
     if (item.profile_mode === 'opt_in') extras.persistent_profile = keepProfile;
+    if (gateways.length > 0 && gateway) extras.egress_gateway_id = gateway;
     onLaunch(item, extras);
   };
 
@@ -100,6 +113,7 @@ function LaunchOptionsForm({
       </DialogHeader>
       <div className="flex flex-col gap-4">
         <BannerAlert banner={item.banner} />
+        {item.recording && <RecordingNotice />}
         {fields.map((f) => {
           const id = `launch-${f.key}`;
           const err = submitted ? errors[f.key] : undefined;
@@ -170,6 +184,25 @@ function LaunchOptionsForm({
               {networks.map((n) => (
                 <option key={n} value={n}>
                   {n}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        )}
+        {gateways.length > 0 && (
+          <FormField
+            label="Internet connection"
+            htmlFor="launch-egress"
+            hint={gateways.find((g) => g.id === gateway)?.description || 'Where the session’s internet traffic leaves from.'}
+          >
+            <Select id="launch-egress" value={gateway} onChange={(e) => setGateway(e.target.value)} data-testid="launch-egress">
+              {!defaultListed && (
+                <option value="">{item.egress_default ? 'Default (set by your administrator)' : 'Direct (no gateway)'}</option>
+              )}
+              {gateways.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                  {g.id === item.egress_default ? ' (default)' : ''}
                 </option>
               ))}
             </Select>

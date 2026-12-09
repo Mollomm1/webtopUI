@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,7 +205,13 @@ type Image struct {
 	RepoDigests  []string `json:"RepoDigests"`
 	Architecture string   `json:"Architecture"`
 	Config       struct {
-		Labels map[string]string `json:"Labels"`
+		Labels       map[string]string   `json:"Labels"`
+		Env          []string            `json:"Env"`
+		Cmd          []string            `json:"Cmd"`
+		Entrypoint   []string            `json:"Entrypoint"`
+		User         string              `json:"User"`
+		WorkingDir   string              `json:"WorkingDir"`
+		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
 	} `json:"Config"`
 }
 
@@ -284,7 +291,11 @@ func (c *Client) DistributionDigest(ctx context.Context, ref string) (string, er
 type ContainerConfig struct {
 	Image        string              `json:"Image"`
 	Hostname     string              `json:"Hostname,omitempty"`
+	User         string              `json:"User,omitempty"`
 	Env          []string            `json:"Env,omitempty"`
+	Cmd          []string            `json:"Cmd,omitempty"`
+	Entrypoint   []string            `json:"Entrypoint,omitempty"`
+	WorkingDir   string              `json:"WorkingDir,omitempty"`
 	Labels       map[string]string   `json:"Labels,omitempty"`
 	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
 	StopTimeout  *int                `json:"StopTimeout,omitempty"`
@@ -313,7 +324,9 @@ type HostConfig struct {
 	NetworkMode    string            `json:"NetworkMode,omitempty"`
 	RestartPolicy  map[string]string `json:"RestartPolicy,omitempty"`
 	SecurityOpt    []string          `json:"SecurityOpt,omitempty"`
+	CapAdd         []string          `json:"CapAdd,omitempty"`
 	CapDrop        []string          `json:"CapDrop,omitempty"`
+	Sysctls        map[string]string `json:"Sysctls,omitempty"`
 	Privileged     bool              `json:"Privileged"`
 	PublishAll     bool              `json:"PublishAllPorts"`
 	PortBindings   map[string]any    `json:"PortBindings"`
@@ -431,6 +444,7 @@ type ContainerJSON struct {
 	Config struct {
 		Labels   map[string]string `json:"Labels"`
 		Hostname string            `json:"Hostname"`
+		Env      []string          `json:"Env"`
 	} `json:"Config"`
 	HostConfig struct {
 		PortBindings    map[string][]struct{ HostIP, HostPort string } `json:"PortBindings"`
@@ -724,4 +738,190 @@ func demux(r io.Reader, limit int) ([]byte, error) {
 			return out.Bytes(), nil
 		}
 	}
+}
+
+// ---- archives, commits and pushes (Phase 3) ----
+
+// CopyFromContainer streams a tar archive of path (a file or directory) out of
+// a container, running or stopped. The caller closes the reader.
+func (c *Client) CopyFromContainer(ctx context.Context, id, path string) (io.ReadCloser, error) {
+	resp, err := c.request(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/archive", url.Values{"path": {path}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// CommitOptions configure ContainerCommit.
+type CommitOptions struct {
+	Repo    string // repository, e.g. registry.example.com/team/desktop
+	Tag     string
+	Comment string
+	Author  string
+	Pause   bool
+	// Config replaces the image config of the new image (Env, Cmd, Labels, …).
+	Config *ContainerConfig
+}
+
+// ContainerCommit creates an image from a container's changes and returns its ID.
+func (c *Client) ContainerCommit(ctx context.Context, id string, o CommitOptions) (string, error) {
+	q := url.Values{"container": {id}, "repo": {o.Repo}, "tag": {o.Tag}, "comment": {o.Comment}, "author": {o.Author}}
+	if !o.Pause {
+		q.Set("pause", "0")
+	}
+	var out struct {
+		ID string `json:"Id"`
+	}
+	var body any
+	if o.Config != nil {
+		body = o.Config
+	}
+	err := c.do(ctx, http.MethodPost, "/commit", q, body, &out)
+	return out.ID, err
+}
+
+// ImageTag tags an image as repo:tag.
+func (c *Client) ImageTag(ctx context.Context, image, repo, tag string) error {
+	return c.do(ctx, http.MethodPost, "/images/"+image+"/tag", url.Values{"repo": {repo}, "tag": {tag}}, nil, nil)
+}
+
+// ImageRemove removes an image (a missing image is not an error).
+func (c *Client) ImageRemove(ctx context.Context, image string) error {
+	err := c.do(ctx, http.MethodDelete, "/images/"+image, url.Values{"noprune": {"0"}}, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// RegistryAuth are credentials for a registry push or pull.
+type RegistryAuth struct {
+	Username      string `json:"username,omitempty"`
+	Password      string `json:"password,omitempty"`
+	ServerAddress string `json:"serveraddress,omitempty"`
+}
+
+// ImagePush pushes repo:tag and reports progress events; it returns the
+// pushed digest when the daemon reports one.
+func (c *Client) ImagePush(ctx context.Context, repo, tag string, auth *RegistryAuth, fn func(PullEvent)) (string, error) {
+	u := c.base + c.path("/images/"+repo+"/push") + "?" + url.Values{"tag": {tag}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, nil)
+	if err != nil {
+		return "", err
+	}
+	a := RegistryAuth{}
+	if auth != nil {
+		a = *auth
+	}
+	b, _ := json.Marshal(a)
+	req.Header.Set("X-Registry-Auth", base64.URLEncoding.EncodeToString(b))
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var m struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(msg, &m) != nil || m.Message == "" {
+			m.Message = strings.TrimSpace(string(msg))
+		}
+		return "", &APIError{Status: resp.StatusCode, Message: m.Message}
+	}
+	dec := json.NewDecoder(resp.Body)
+	digest := ""
+	for {
+		var ev struct {
+			PullEvent
+			Aux struct {
+				Digest string `json:"Digest"`
+			} `json:"aux"`
+		}
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				return digest, nil
+			}
+			return digest, err
+		}
+		if ev.Error != "" {
+			return digest, errors.New(ev.Error)
+		}
+		if ev.Aux.Digest != "" {
+			digest = ev.Aux.Digest
+		}
+		if fn != nil {
+			fn(ev.PullEvent)
+		}
+	}
+}
+
+// NetworkConnectNoGatewayIP is NetworkConnectNoGateway with a fixed IPv4
+// address on the network (which must have a user-defined subnet).
+func (c *Client) NetworkConnectNoGatewayIP(ctx context.Context, network, container, ip string) error {
+	ep := map[string]any{"IPAMConfig": map[string]string{"IPv4Address": ip}}
+	if !versionLess(c.version, "1.48") {
+		ep["GwPriority"] = -1000
+	}
+	return c.networkConnect(ctx, network, container, ep)
+}
+
+// ---- egress gateways (health and logs of gluetun containers) ----
+
+// ContainerHealth returns the status of a container's HEALTHCHECK
+// (starting, healthy or unhealthy; "" when the image defines none) and the
+// output of its last probe.
+func (c *Client) ContainerHealth(ctx context.Context, id string) (status, lastOutput string, err error) {
+	var cj struct {
+		State struct {
+			Health *struct {
+				Status string `json:"Status"`
+				Log    []struct {
+					ExitCode int    `json:"ExitCode"`
+					Output   string `json:"Output"`
+				} `json:"Log"`
+			} `json:"Health"`
+		} `json:"State"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/json", nil, nil, &cj); err != nil {
+		return "", "", err
+	}
+	h := cj.State.Health
+	if h == nil {
+		return "", "", nil
+	}
+	if n := len(h.Log); n > 0 {
+		lastOutput = strings.TrimSpace(h.Log[n-1].Output)
+	}
+	return h.Status, lastOutput, nil
+}
+
+// ContainerLogs returns the last tail lines of a container's stdout and
+// stderr (containers without a TTY), at most limit bytes.
+func (c *Client) ContainerLogs(ctx context.Context, id string, tail, limit int) ([]byte, error) {
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	resp, err := c.request(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/logs", q, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return demux(resp.Body, limit)
+}
+
+// ContainerWait waits for a container to exit and returns its exit code.
+func (c *Client) ContainerWait(ctx context.Context, id string) (int, error) {
+	var out struct {
+		StatusCode int `json:"StatusCode"`
+		Error      *struct {
+			Message string `json:"Message"`
+		} `json:"Error"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/wait", nil, nil, &out); err != nil {
+		return -1, err
+	}
+	if out.Error != nil && out.Error.Message != "" {
+		return out.StatusCode, errors.New(out.Error.Message)
+	}
+	return out.StatusCode, nil
 }

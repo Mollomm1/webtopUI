@@ -53,7 +53,9 @@ Errors are JSON:
 
 `code` is stable (`invalid`, `not_found`, `forbidden`, `rate_limited`,
 `profile_in_use`, `max_sessions`, `wrong_state`, `mfa_required`,
-`mfa_enroll_required`, …).
+`mfa_enroll_required`, `usage_limit`, …). `usage_limit` (403) on launch,
+start or resume names the period that is used up and when it resets.
+`GET /account/usage` shows a user's limits and use.
 `fields` maps request fields to messages. A session the caller may not see
 answers `404`, not `403`.
 
@@ -108,3 +110,26 @@ with a user. `{"mode":"control","link":true,"require_login":false}` creates a
 guest link (returned once as `url`). Both are subject to the session's
 sharing policy. `DELETE /sessions/{id}/shares/{share_id}` revokes a share and
 disconnects its browsers immediately.
+
+## Reports, metrics and recordings
+
+- **Reports**: `GET /admin/reports/usage?group_by=user|workspace|image|group|day&from=…&to=…`
+  and `GET /admin/reports/concurrency?bucket=hour|day` (need `reports.view`).
+  Add `format=csv` for a CSV file. Times are RFC 3339. The period defaults
+  to the last 30 days, and is at most 400 days.
+- **Prometheus**: `GET /metrics` (on the dashboard origin, not under
+  `/api/v1`) with `Authorization: Bearer <WEBTOPUI_METRICS_TOKEN>`, or an
+  API key whose role has `metrics.view` (the built-in *Monitoring* role).
+- **Recordings**: `GET /admin/recordings` lists segments (filters:
+  `session_id`, `user_id`, `status`, `q`, `from`, `to`). To fetch the
+  video:
+  1. `POST /admin/recordings/{id}/play` (`recordings.view`) or `/download`
+     (`recordings.download`) returns a `url` valid for one hour, for the
+     same caller only. The request is audited.
+  2. `GET` that `url` with the same credentials (`Authorization: Bearer`
+     for API keys). It supports `Range`.
+
+  ```sh
+  url=$(curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/api/v1/admin/recordings/$REC/download" | jq -r .url)
+  curl -s -H "Authorization: Bearer $KEY" -o rec.mp4 "$BASE$url"
+  ```

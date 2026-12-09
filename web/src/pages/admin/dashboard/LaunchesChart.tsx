@@ -8,7 +8,7 @@ const PAD = { top: 12, right: 8, bottom: 24, left: 36 };
 const MAX_BAR = 24;
 const GAP = 2;
 
-function useWidth<T extends HTMLElement>() {
+export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -22,7 +22,7 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /** Clean tick step (1, 2, 5 × 10^n) giving about four intervals. */
-function niceStep(max: number): number {
+export function niceStep(max: number): number {
   const raw = Math.max(1, max) / 4;
   const pow = 10 ** Math.floor(Math.log10(raw));
   const unit = raw / pow;

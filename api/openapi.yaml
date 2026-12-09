@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: webtopUI API
-  version: 0.2.0
+  version: 0.4.0
   description: |
     REST API of the webtopUI manager. The dashboard SPA uses the same API, so
     everything the dashboard can do can be automated. All bodies are JSON and all
@@ -31,7 +31,9 @@ info:
     `workspaces.manage`, `sessions.view`, `sessions.manage`, `sessions.shadow`,
     `sessions.exec`, `sessions.launch_for_user`, `settings.view`,
     `settings.manage`, `auth.manage`, `api_keys.manage`, `audit.view`,
-    `dashboard.view`, and `*` (everything).
+    `dashboard.view`, `reports.view`, `metrics.view`, `recordings.view`,
+    `recordings.download`, `recordings.manage`, `network.manage`,
+    `siem.manage`, and `*` (everything).
 
     A user whose `role` is `admin` holds `*`. Other users hold the union of the
     permissions of the roles bound to their groups (`Me.permissions` lists them).
@@ -77,6 +79,14 @@ tags:
   - name: admin-mappings
   - name: admin-audit
   - name: admin-stats
+  - name: admin-network
+    description: Web filtering, web categories and egress gateways (VPN and proxy).
+  - name: admin-recordings
+    description: Session recordings and where they are stored.
+  - name: admin-siem
+    description: Forwarding the audit log and session events to a SIEM.
+  - name: admin-reports
+    description: Usage and concurrency reports.
 security:
   - cookieAuth: []
   - apiKeyAuth: []
@@ -1859,6 +1869,770 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Stats' }
 
+  # ------------------------------------------------------- phase 3: user
+  /sessions/{id}/thumbnail:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    get:
+      tags: [sessions]
+      operationId: getSessionThumbnail
+      summary: A small JPEG screenshot of a running session.
+      description: |
+        For the owner, share participants and callers with `sessions.view`.
+        Taken at most every 20 seconds; answers 404 while the session is not
+        ready or its image cannot take screenshots (Selkies before 2.3).
+      responses:
+        '200':
+          description: JPEG image
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+  /account/usage:
+    get:
+      tags: [account]
+      operationId: getMyUsage
+      summary: The current user's running time against their usage limits.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageStatus' }
+
+  # ------------------------------------------------- phase 3: web filtering
+  /admin/web-filters:
+    get:
+      tags: [admin-network]
+      operationId: listWebFilters
+      summary: Web filter policies.
+      description: Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view` (policy editors list them).
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WebFilterPolicy' }
+    post:
+      tags: [admin-network]
+      operationId: createWebFilter
+      summary: Create a web filter policy.
+      description: Requires `network.manage`.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebFilterPolicyInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebFilterPolicy' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/web-filters/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-network]
+      operationId: getWebFilter
+      summary: A web filter policy.
+      description: Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebFilterPolicy' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-network]
+      operationId: updateWebFilter
+      summary: Update a web filter policy.
+      description: |
+        Requires `network.manage`. Fields left out are unchanged. Running
+        sessions pick up the change within seconds (proxy and DNS); browser
+        policies written into sessions apply to sessions launched afterwards.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebFilterPolicyInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebFilterPolicy' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-network]
+      operationId: deleteWebFilter
+      summary: Delete a web filter policy.
+      description: Requires `network.manage`. Answers 409 `in_use` while system, group or workspace settings use it.
+      x-permission: network.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/web-filters/{id}/test:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-network]
+      operationId: testWebFilter
+      summary: What the policy decides for a URL or domain.
+      description: Requires `network.manage`.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, description: 'A URL (https://example.com/path) or a bare domain' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebFilterDecision' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/web-categories:
+    get:
+      tags: [admin-network]
+      operationId: listWebCategories
+      summary: Web categories (imported lists and custom ones) and the state of the list import.
+      description: Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebCategoryList' }
+  /admin/web-categories/import:
+    post:
+      tags: [admin-network]
+      operationId: importWebCategories
+      summary: Download a category list archive (UT1 format) and replace the imported categories.
+      description: |
+        Requires `network.manage`. Runs in the background; poll
+        `GET /admin/web-categories` for `import`. Custom categories are kept.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebCategoryImportRequest' }
+      responses:
+        '202':
+          description: Import started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebCategoryImport' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/web-categories/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9_-]{1,64}$' }
+    get:
+      tags: [admin-network]
+      operationId: getWebCategory
+      summary: A category and (some of) its domains.
+      description: Requires `network.manage`.
+      x-permission: network.manage
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Only domains containing this text
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 200 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebCategoryDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [admin-network]
+      operationId: putWebCategory
+      summary: Create or replace a custom category.
+      description: Requires `network.manage`. Imported (list) categories cannot be edited.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebCategoryInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebCategory' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-network]
+      operationId: deleteWebCategory
+      summary: Delete a category.
+      description: Requires `network.manage`.
+      x-permission: network.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/egress/ca.crt:
+    get:
+      tags: [admin-network]
+      operationId: getEgressCA
+      summary: The certificate of the HTTPS inspection CA (PEM).
+      description: Requires `network.manage` or `settings.view`. Sessions with HTTPS inspection trust it automatically.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: PEM certificate
+          content:
+            application/x-pem-file:
+              schema: { type: string }
+
+  # ------------------------------------------------- phase 3: egress gateways
+  /admin/egress-gateways:
+    get:
+      tags: [admin-network]
+      operationId: listEgressGateways
+      summary: Egress gateways (VPN and proxy) with their status.
+      description: Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EgressGateway' }
+    post:
+      tags: [admin-network]
+      operationId: createEgressGateway
+      summary: Create an egress gateway.
+      description: Requires `network.manage`. A gluetun gateway starts its container in the background.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EgressGatewayInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EgressGateway' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/egress-gateways/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-network]
+      operationId: getEgressGateway
+      summary: An egress gateway.
+      description: Requires `network.manage`, `settings.view`, `groups.view` or `workspaces.view`.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EgressGateway' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-network]
+      operationId: updateEgressGateway
+      summary: Update an egress gateway.
+      description: |
+        Requires `network.manage`. Fields left out are unchanged; secret
+        fields left out keep their value. A gluetun gateway is recreated when
+        its configuration changes.
+      x-permission: network.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EgressGatewayInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EgressGateway' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-network]
+      operationId: deleteEgressGateway
+      summary: Delete an egress gateway.
+      description: Requires `network.manage`. Answers 409 `in_use` while settings or running sessions use it.
+      x-permission: network.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/egress-gateways/{id}/check:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-network]
+      operationId: checkEgressGateway
+      summary: Check the gateway now (reachability and public address).
+      description: Requires `network.manage`.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EgressGateway' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/egress-gateways/{id}/restart:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-network]
+      operationId: restartEgressGateway
+      summary: Recreate a gluetun gateway's container.
+      description: Requires `network.manage`. Sessions using it lose their connections while it reconnects.
+      x-permission: network.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EgressGateway' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------------------ phase 3: recordings
+  /admin/recordings:
+    get:
+      tags: [admin-recordings]
+      operationId: listRecordings
+      summary: Session recordings, newest first.
+      description: Requires `recordings.view`.
+      x-permission: recordings.view
+      parameters:
+        - name: session_id
+          in: query
+          schema: { type: string }
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Searches user and workspace names and session ids
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/RecordingStatus' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingPage' }
+  /admin/recordings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-recordings]
+      operationId: getRecording
+      summary: A recording.
+      description: Requires `recordings.view`.
+      x-permission: recordings.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Recording' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-recordings]
+      operationId: deleteRecording
+      summary: Delete a recording's video (its record stays, marked deleted).
+      description: Requires `recordings.manage`. Audited.
+      x-permission: recordings.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/recordings/{id}/play:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-recordings]
+      operationId: playRecording
+      summary: A short-lived URL to stream the video in the browser.
+      description: |
+        Requires `recordings.view`. Audited as `recording.play`. The URL
+        works for one hour and only for the same caller (login cookie or API key).
+      x-permission: recordings.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingLink' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/recordings/{id}/download:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-recordings]
+      operationId: downloadRecording
+      summary: A short-lived URL that downloads the MP4 file.
+      description: Requires `recordings.download`. Audited as `recording.download`.
+      x-permission: recordings.download
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingLink' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /recordings/media/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [admin-recordings]
+      operationId: getRecordingMedia
+      summary: The video of a recording (from a play or download link).
+      description: |
+        Supports HTTP range requests. The caller must be the one that asked
+        for the link (same login or API key).
+      responses:
+        '200':
+          description: MP4 video
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        '206': { description: Partial content }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/recording-storage:
+    get:
+      tags: [admin-recordings]
+      operationId: getRecordingStorage
+      summary: Where recordings are stored and how they are cut.
+      description: Requires `recordings.manage` or `settings.view`.
+      x-permission: recordings.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingStorage' }
+    put:
+      tags: [admin-recordings]
+      operationId: putRecordingStorage
+      summary: Change where new recordings are stored.
+      description: Requires `recordings.manage`. Existing recordings stay where they are. A secret key left out keeps its value.
+      x-permission: recordings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordingStorageInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingStorage' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/recording-storage/test:
+    post:
+      tags: [admin-recordings]
+      operationId: testRecordingStorage
+      summary: Write, read and delete a small object with the given settings.
+      description: Requires `recordings.manage`. A secret key left out uses the saved one.
+      x-permission: recordings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordingStorageInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestResult' }
+
+  # ------------------------------------------------------------ phase 3: SIEM
+  /admin/siem-sinks:
+    get:
+      tags: [admin-siem]
+      operationId: listSiemSinks
+      summary: Log forwarding sinks with their delivery status.
+      description: Requires `siem.manage` or `settings.view`.
+      x-permission: siem.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SiemSink' }
+    post:
+      tags: [admin-siem]
+      operationId: createSiemSink
+      summary: Create a sink. It receives events from now on.
+      description: Requires `siem.manage`.
+      x-permission: siem.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SiemSinkInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiemSink' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/siem-sinks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-siem]
+      operationId: getSiemSink
+      summary: A sink.
+      description: Requires `siem.manage` or `settings.view`.
+      x-permission: siem.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiemSink' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-siem]
+      operationId: updateSiemSink
+      summary: Update a sink.
+      description: Requires `siem.manage`. Fields left out are unchanged; a secret left out keeps its value.
+      x-permission: siem.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SiemSinkInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiemSink' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-siem]
+      operationId: deleteSiemSink
+      summary: Delete a sink.
+      description: Requires `siem.manage`.
+      x-permission: siem.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/siem-sinks/{id}/test:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-siem]
+      operationId: testSiemSink
+      summary: Send one test event to the sink now.
+      description: Requires `siem.manage`.
+      x-permission: siem.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestResult' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # --------------------------------------------------------- phase 3: reports
+  /admin/reports/usage:
+    get:
+      tags: [admin-reports]
+      operationId: getUsageReport
+      summary: Running time and sessions in a period, grouped.
+      description: |
+        Requires `reports.view`. Running time counts while sessions are ready
+        (not paused or stopped), clipped to the period. `format=csv` returns
+        the same rows as CSV.
+      x-permission: reports.view
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+        - name: group_by
+          in: query
+          schema: { type: string, enum: [user, workspace, image, group, day], default: user }
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageReport' }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/reports/concurrency:
+    get:
+      tags: [admin-reports]
+      operationId: getConcurrencyReport
+      summary: Peak and average number of running sessions per hour or day.
+      description: Requires `reports.view`. `format=csv` returns the same points as CSV.
+      x-permission: reports.view
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+        - name: bucket
+          in: query
+          schema: { type: string, enum: [hour, day], default: hour }
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConcurrencyReport' }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}/usage:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    get:
+      tags: [admin-users]
+      operationId: getUserUsage
+      summary: A user's running time against their usage limits.
+      description: Requires `users.view`.
+      x-permission: users.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageStatus' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------- phase 3: runtimes and images
+  /admin/docker-runtimes:
+    get:
+      tags: [admin-workspaces]
+      operationId: listDockerRuntimes
+      summary: OCI runtimes a workspace may use, and whether Docker has them.
+      description: Requires `workspaces.view`.
+      x-permission: workspaces.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DockerRuntime' }
+  /admin/sessions/{id}/commit:
+    parameters:
+      - $ref: '#/components/parameters/SessionID'
+    post:
+      tags: [admin-sessions]
+      operationId: commitSession
+      summary: Save a session's container as a new image (docker commit), optionally push it and add a workspace.
+      description: |
+        Requires `sessions.exec` and `workspaces.manage`. Runs in the
+        background; poll `GET /admin/image-jobs/{id}`. webtopUI's own files
+        and the session's credentials are left out of the image; files the
+        user created outside mounted volumes are included. Audited.
+      x-permission: sessions.exec
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommitRequest' }
+      responses:
+        '202':
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageJob' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/image-jobs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [admin-sessions]
+      operationId: getImageJob
+      summary: Progress of a commit (and push).
+      description: Requires `workspaces.manage`. Jobs are kept in memory until the manager restarts.
+      x-permission: workspaces.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageJob' }
+        '404': { $ref: '#/components/responses/Error' }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1894,6 +2668,20 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ReportFrom:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+      description: 'Start of the period (default: 30 days ago)'
+    ReportTo:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+      description: 'End of the period (default: now; at most 400 days after from)'
+    ReportFormat:
+      name: format
+      in: query
+      schema: { type: string, enum: [json, csv], default: json }
   responses:
     Error:
       description: Error
@@ -2263,12 +3051,12 @@ components:
       required: [key, type, label, description, category, default, scopes, launch]
       properties:
         key: { type: string }
-        type: { type: string, enum: [bool, int, enum] }
+        type: { type: string, enum: [bool, int, enum, ref] }
         label: { type: string }
         description: { type: string }
         category:
           type: string
-          description: 'UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security'
+          description: 'UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits'
         unit: { type: string, description: 'Display unit for int values, e.g. "seconds"' }
         default:
           oneOf:
@@ -2284,6 +3072,13 @@ components:
         zero_label:
           type: string
           description: 'When set, 0 is allowed besides min..max and means this (e.g. "No cap")'
+        ref:
+          type: string
+          enum: [web_filter, egress_gateway]
+          description: 'ref settings: what the value (an id, or empty) points to: a web filter policy or an egress gateway'
+        none_label:
+          type: string
+          description: 'ref settings: what the empty value means (e.g. "No filtering")'
         scopes:
           type: array
           items: { type: string, enum: [system, group, workspace] }
@@ -2613,7 +3408,7 @@ components:
 
     Workspace:
       type: object
-      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice]
+      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice, runtime, docker_in_docker]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: '#/components/schemas/WorkspaceKind' }
@@ -2647,6 +3442,8 @@ components:
           type: string
           description: 'Which GPU. dri: a render node on the Docker host, e.g. /dev/dri/renderD129 (empty: /dev/dri/renderD128). nvidia: GPU indexes or UUIDs separated by commas, e.g. 0,1 (empty: all GPUs). Always empty for none.'
         force_wayland: { type: boolean, description: 'Run sessions on the Selkies Wayland compositor (X11 apps through Xwayland) instead of the image default display stack' }
+        runtime: { type: string, description: 'OCI runtime of the session containers: empty (Docker default), runsc (gVisor), sysbox-runc or kata. See GET /admin/docker-runtimes' }
+        docker_in_docker: { type: boolean, description: 'Start a Docker daemon inside the session (sysbox-runc only)' }
         enabled: { type: boolean }
         hidden: { type: boolean, description: Left out of the catalog (still launchable through the API) }
         banner: { $ref: '#/components/schemas/Banner' }
@@ -2694,6 +3491,8 @@ components:
           type: string
           description: 'Checked against the resulting `gpu`; changing `gpu` without sending a device resets it to the default'
         force_wayland: { type: boolean }
+        runtime: { type: string }
+        docker_in_docker: { type: boolean }
         enabled: { type: boolean }
         hidden: { type: boolean }
         banner: { $ref: '#/components/schemas/Banner' }
@@ -2731,7 +3530,7 @@ components:
 
     CatalogItem:
       type: object
-      required: [id, name, description, categories, thumbnail_url, family, available, kind, link_url, banner, launch_form, network_choice, networks, profile_mode, profile_exists]
+      required: [id, name, description, categories, thumbnail_url, family, available, kind, link_url, banner, launch_form, network_choice, networks, profile_mode, profile_exists, recording, egress_gateways, egress_default]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: '#/components/schemas/WorkspaceKind' }
@@ -2755,6 +3554,12 @@ components:
           description: Networks to choose from (only filled when `network_choice` = `user`)
         profile_mode: { $ref: '#/components/schemas/ProfileMode' }
         profile_exists: { type: boolean, description: The user already has a persistent profile of this workspace }
+        recording: { type: boolean, description: Sessions of this workspace are recorded }
+        egress_gateways:
+          type: array
+          items: { $ref: '#/components/schemas/EgressChoice' }
+          description: Egress gateways the user may pick at launch (empty when they cannot choose)
+        egress_default: { type: [string, 'null'], format: uuid, description: 'Gateway used when the user does not pick one (null: direct)' }
 
     SessionState:
       type: string
@@ -2771,7 +3576,7 @@ components:
 
     Session:
       type: object
-      required: [id, workspace_id, workspace_name, thumbnail_url, user_id, username, state, created_at, connections, access, share_id, paused_at, stopped_at, ended_at, end_reason, sharing, sharing_links, sharing_guest_links, can_share, shares_active, banner, persistent_profile, network, idle_disconnect, launch_values]
+      required: [id, workspace_id, workspace_name, thumbnail_url, user_id, username, state, created_at, connections, access, share_id, paused_at, stopped_at, ended_at, end_reason, sharing, sharing_links, sharing_guest_links, can_share, shares_active, banner, persistent_profile, network, idle_disconnect, launch_values, recording, recording_notice, web_filtered, egress_gateway, runtime, screenshot]
       properties:
         id: { type: string }
         workspace_id: { type: [string, 'null'], format: uuid }
@@ -2812,6 +3617,12 @@ components:
         launch_values:
           type: object
           additionalProperties: { type: string }
+        recording: { type: boolean, description: The session's screen is recorded }
+        recording_notice: { type: boolean, description: Tell the user the session is recorded }
+        web_filtered: { type: boolean, description: Web traffic goes through a web filter policy }
+        egress_gateway: { type: [string, 'null'], description: Name of the egress gateway the session's traffic leaves through }
+        runtime: { type: string, description: 'OCI runtime (empty: Docker default)' }
+        screenshot: { type: boolean, description: 'GET /sessions/{id}/thumbnail works for this session' }
         policy:
           $ref: '#/components/schemas/PolicyValues'
           description: Resolved policy frozen at launch
@@ -2833,6 +3644,10 @@ components:
         policy_overrides:
           $ref: '#/components/schemas/PolicyValues'
           description: Per-launch policy values (keys with `launch` = true; needs sessions.launch_for_user)
+        egress_gateway_id:
+          type: string
+          format: uuid
+          description: 'Egress gateway to use, one of CatalogItem.egress_gateways (users with the egress_user_choice setting)'
 
     ConnectResponse:
       type: object
@@ -2936,7 +3751,7 @@ components:
 
     AdminSessionDetail:
       type: object
-      required: [session, participants, events]
+      required: [session, participants, events, recordings]
       properties:
         session: { $ref: '#/components/schemas/Session' }
         participants:
@@ -2945,6 +3760,10 @@ components:
         events:
           type: array
           items: { $ref: '#/components/schemas/SessionEvent' }
+        recordings:
+          type: array
+          items: { $ref: '#/components/schemas/Recording' }
+          description: Only for callers with recordings.view
 
     ShadowRequest:
       type: object
@@ -3096,3 +3915,462 @@ components:
         top_workspaces:
           type: array
           items: { $ref: '#/components/schemas/TopWorkspace' }
+
+    # ------------------------------------------------------------- phase 3
+    TestResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        latency_ms: { type: integer }
+
+    UsagePeriod:
+      type: string
+      enum: [day, week, month, total]
+
+    UsageLimit:
+      type: object
+      required: [period, limit_seconds, used_seconds, remaining_seconds, resets_at]
+      properties:
+        period: { $ref: '#/components/schemas/UsagePeriod' }
+        limit_seconds: { type: integer, description: '0 = no limit' }
+        used_seconds: { type: integer }
+        remaining_seconds: { type: [integer, 'null'], description: 'null without a limit' }
+        resets_at: { type: [string, 'null'], format: date-time, description: 'Start of the next period (null for total)' }
+
+    UsageStatus:
+      type: object
+      required: [scope, pool, timezone, limits, exceeded]
+      properties:
+        scope: { type: string, enum: [user, group], description: 'Whose running time counts: the user''s own, or every member of the group whose settings set the limits' }
+        pool: { type: string, description: 'The group whose members share the limits (empty for scope user)' }
+        timezone: { type: string, description: 'Time zone of the day, week and month periods' }
+        limits:
+          type: array
+          items: { $ref: '#/components/schemas/UsageLimit' }
+          description: All four periods; limit_seconds is 0 where there is no limit
+        exceeded: { type: boolean, description: A limit is used up; launches are refused }
+
+    WebFilterAction:
+      type: string
+      enum: [allow, deny]
+
+    WebFilterPolicy:
+      type: object
+      required: [id, name, description, default_action, allow_domains, deny_domains, categories, safe_search, inspect_tls, tls_bypass_domains, allowed_networks, log_allowed, block_message, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        default_action: { $ref: '#/components/schemas/WebFilterAction' }
+        allow_domains:
+          type: array
+          items: { type: string }
+          description: 'Always allowed. A domain matches itself and its subdomains (example.com matches www.example.com); with inspect_tls a rule may carry a path (example.com/docs)'
+        deny_domains:
+          type: array
+          items: { type: string }
+          description: Always blocked unless allowed (allow rules win)
+        categories:
+          type: array
+          items: { type: string }
+          description: Blocked categories
+        safe_search: { type: boolean, description: 'Force SafeSearch on Google, Bing and DuckDuckGo and restricted mode on YouTube' }
+        inspect_tls: { type: boolean, description: 'Decrypt HTTPS with the webtopUI inspection CA, so path rules and block pages work for HTTPS' }
+        tls_bypass_domains:
+          type: array
+          items: { type: string }
+          description: Never decrypted (banking, pinned apps)
+        allowed_networks:
+          type: array
+          items: { type: string }
+          description: 'Private address ranges (CIDR) sessions may reach through the proxy, besides WEBTOPUI_EGRESS_ALLOWED_NETWORKS'
+        log_allowed: { type: boolean, description: Log allowed requests as session events too (blocked ones always are) }
+        block_message: { type: string, description: Shown on the block page }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    WebFilterPolicyInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        default_action: { $ref: '#/components/schemas/WebFilterAction' }
+        allow_domains:
+          type: array
+          items: { type: string }
+        deny_domains:
+          type: array
+          items: { type: string }
+        categories:
+          type: array
+          items: { type: string }
+        safe_search: { type: boolean }
+        inspect_tls: { type: boolean }
+        tls_bypass_domains:
+          type: array
+          items: { type: string }
+        allowed_networks:
+          type: array
+          items: { type: string }
+        log_allowed: { type: boolean }
+        block_message: { type: string }
+
+    WebFilterDecision:
+      type: object
+      required: [host, action, reason, rule, categories, safe_search_host]
+      properties:
+        host: { type: string }
+        action: { $ref: '#/components/schemas/WebFilterAction' }
+        reason: { type: string, enum: [allow_list, deny_list, category, default], description: Which part of the policy decided }
+        rule: { type: string, description: 'The matching domain rule or category' }
+        categories:
+          type: array
+          items: { type: string }
+          description: Categories the host is listed in
+        safe_search_host: { type: [string, 'null'], description: 'Host the request is sent to instead to force SafeSearch' }
+
+    WebCategory:
+      type: object
+      required: [name, label, description, source, domain_count, updated_at]
+      properties:
+        name: { type: string }
+        label: { type: string }
+        description: { type: string }
+        source: { type: string, enum: [list, custom], description: 'list: imported from a category list archive; custom: edited here' }
+        domain_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+
+    WebCategoryInput:
+      type: object
+      required: [domains]
+      properties:
+        label: { type: string }
+        description: { type: string }
+        domains:
+          type: array
+          items: { type: string }
+
+    WebCategoryDetail:
+      type: object
+      required: [category, domains]
+      properties:
+        category: { $ref: '#/components/schemas/WebCategory' }
+        domains:
+          type: array
+          items: { type: string }
+
+    WebCategoryImport:
+      type: object
+      required: [state, url, categories, domains, error]
+      properties:
+        state: { type: string, enum: [idle, running, done, failed] }
+        url: { type: string }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        categories: { type: integer, description: Categories imported so far }
+        domains: { type: integer, description: Domains imported so far }
+        error: { type: string }
+
+    WebCategoryImportRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          description: 'A .tar.gz in the UT1 layout (<category>/domains). Default: the UT1 blacklists of Université Toulouse Capitole'
+        only:
+          type: array
+          items: { type: string }
+          description: Import only these categories (empty = all)
+
+    WebCategoryList:
+      type: object
+      required: [categories, import]
+      properties:
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/WebCategory' }
+        import: { $ref: '#/components/schemas/WebCategoryImport' }
+
+    EgressGatewayKind:
+      type: string
+      enum: [gluetun, proxy]
+      description: 'gluetun: a VPN client container (WireGuard or OpenVPN, any provider gluetun supports) run by webtopUI; proxy: an existing HTTP, HTTPS or SOCKS5 proxy'
+
+    EgressGatewayStatus:
+      type: string
+      enum: [unknown, starting, healthy, unhealthy, disabled, error]
+
+    EgressGateway:
+      type: object
+      required: [id, name, description, kind, enabled, user_selectable, group_ids, env, secret_env_keys, image, proxy_url, proxy_username, proxy_password_set, status, status_message, public_ip, checked_at, sessions_running, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        kind: { $ref: '#/components/schemas/EgressGatewayKind' }
+        enabled: { type: boolean }
+        user_selectable: { type: boolean, description: 'Members of group_ids may pick it at launch (with the egress_user_choice setting)' }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+        env:
+          type: object
+          additionalProperties: { type: string }
+          description: 'gluetun: environment, e.g. VPN_SERVICE_PROVIDER, VPN_TYPE, SERVER_COUNTRIES'
+        secret_env_keys:
+          type: array
+          items: { type: string }
+          description: 'gluetun: names of the stored secret variables (values are never returned)'
+        image: { type: string, description: 'gluetun: image (empty: WEBTOPUI_GLUETUN_IMAGE)' }
+        proxy_url: { type: string, description: 'proxy: http://, https:// or socks5:// URL without credentials' }
+        proxy_username: { type: string }
+        proxy_password_set: { type: boolean }
+        status: { $ref: '#/components/schemas/EgressGatewayStatus' }
+        status_message: { type: string }
+        public_ip: { type: string, description: 'Address the internet sees (empty until checked)' }
+        checked_at: { type: [string, 'null'], format: date-time }
+        sessions_running: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    EgressGatewayInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        kind: { $ref: '#/components/schemas/EgressGatewayKind' }
+        enabled: { type: boolean }
+        user_selectable: { type: boolean }
+        group_ids:
+          type: array
+          items: { type: string, format: uuid }
+        env:
+          type: object
+          additionalProperties: { type: string }
+        secret_env:
+          type: object
+          additionalProperties: { type: string }
+          description: 'gluetun: secret variables, e.g. WIREGUARD_PRIVATE_KEY, OPENVPN_PASSWORD. Replaces the stored set; a key sent with an empty value keeps its stored value'
+        image: { type: string }
+        proxy_url: { type: string }
+        proxy_username: { type: string }
+        proxy_password: { type: [string, 'null'], description: Leave out to keep the stored one }
+
+    EgressChoice:
+      type: object
+      required: [id, name, description]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+
+    RecordingStatus:
+      type: string
+      enum: [recording, processing, available, failed, deleted]
+
+    Recording:
+      type: object
+      required: [id, session_id, user_id, username, workspace_name, seq, status, storage, started_at, ended_at, duration_ms, frames, size_bytes, width, height, error, expires_at, deleted_at]
+      properties:
+        id: { type: string, format: uuid }
+        session_id: { type: string }
+        user_id: { type: [string, 'null'], format: uuid }
+        username: { type: string }
+        workspace_name: { type: string }
+        seq: { type: integer, description: 'Segment number within the session, from 1' }
+        status: { $ref: '#/components/schemas/RecordingStatus' }
+        storage: { type: string, enum: [local, s3] }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        duration_ms: { type: integer }
+        frames: { type: integer }
+        size_bytes: { type: integer }
+        width: { type: integer }
+        height: { type: integer }
+        error: { type: string }
+        expires_at: { type: [string, 'null'], format: date-time, description: 'Deleted after this (recording_retention_days)' }
+        deleted_at: { type: [string, 'null'], format: date-time }
+
+    RecordingPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Recording' }
+        total: { type: integer }
+
+    RecordingLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, description: 'Relative URL of the video (GET; HTTP ranges supported)' }
+        expires_at: { type: string, format: date-time }
+
+    RecordingS3:
+      type: object
+      required: [endpoint, region, bucket, access_key_id, secret_set, path_style]
+      properties:
+        endpoint: { type: string, description: 'https://s3.example.com (empty: AWS for the region)' }
+        region: { type: string }
+        bucket: { type: string }
+        access_key_id: { type: string }
+        secret_set: { type: boolean }
+        path_style: { type: boolean, description: 'Path-style URLs (MinIO, most self-hosted stores)' }
+
+    RecordingStorage:
+      type: object
+      required: [backend, local_path, s3, path_template, segment_minutes, fps]
+      properties:
+        backend: { type: string, enum: [local, s3] }
+        local_path: { type: string, description: 'Where local recordings go (data directory; read-only)' }
+        s3: { $ref: '#/components/schemas/RecordingS3' }
+        path_template:
+          type: string
+          description: 'Object path of new recordings. Placeholders: {username} {user_id} {session_id} {workspace} {date} {yyyy} {mm} {dd} {seq} {recording_id}'
+        segment_minutes: { type: integer, minimum: 5, maximum: 720, description: A new file is started after this many minutes }
+        fps: { type: integer, minimum: 1, maximum: 30 }
+
+    RecordingStorageInput:
+      type: object
+      properties:
+        backend: { type: string, enum: [local, s3] }
+        s3:
+          type: object
+          properties:
+            endpoint: { type: string }
+            region: { type: string }
+            bucket: { type: string }
+            access_key_id: { type: string }
+            secret_access_key: { type: [string, 'null'], description: Leave out to keep the stored one }
+            path_style: { type: boolean }
+        path_template: { type: string }
+        segment_minutes: { type: integer, minimum: 5, maximum: 720 }
+        fps: { type: integer, minimum: 1, maximum: 30 }
+
+    SiemSinkKind:
+      type: string
+      enum: [syslog, splunk_hec, http]
+
+    SiemSinkConfig:
+      type: object
+      properties:
+        address: { type: string, description: 'syslog: host:port' }
+        protocol: { type: string, enum: [udp, tcp, tls], description: 'syslog transport (RFC 5424; TCP and TLS use octet counting, RFC 6587)' }
+        url: { type: string, description: 'splunk_hec: https://splunk:8088 (the event endpoint is added); http: the full URL events are POSTed to' }
+        index: { type: string, description: 'splunk_hec: index (empty: the token default)' }
+        source: { type: string, description: 'splunk_hec: source (default webtopui)' }
+        sourcetype: { type: string, description: 'splunk_hec: sourcetype (default webtopui:audit)' }
+        auth: { type: string, enum: [none, bearer, hmac], description: 'http: how the secret is used: Authorization: Bearer, or an X-Webtopui-Signature HMAC-SHA256 of the body' }
+        tls_skip_verify: { type: boolean, description: Do not verify the server certificate (testing only) }
+
+    SiemSink:
+      type: object
+      required: [id, name, kind, enabled, config, secret_set, include_session_events, sent_total, pending, last_success_at, last_error, last_error_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/SiemSinkKind' }
+        enabled: { type: boolean }
+        config: { $ref: '#/components/schemas/SiemSinkConfig' }
+        secret_set: { type: boolean }
+        include_session_events: { type: boolean, description: 'Also forward session events (launches, state changes, blocked web requests), not only the audit log' }
+        sent_total: { type: integer }
+        pending: { type: integer, description: Events not delivered yet }
+        last_success_at: { type: [string, 'null'], format: date-time }
+        last_error: { type: string }
+        last_error_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SiemSinkInput:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/SiemSinkKind' }
+        enabled: { type: boolean }
+        config: { $ref: '#/components/schemas/SiemSinkConfig' }
+        secret: { type: [string, 'null'], description: 'Splunk HEC token or HTTP secret. Leave out to keep the stored one' }
+        include_session_events: { type: boolean }
+
+    UsageReportRow:
+      type: object
+      required: [key, label, seconds, sessions, users]
+      properties:
+        key: { type: string, description: 'Id of the user, workspace or group, the image reference, or the date' }
+        label: { type: string }
+        seconds: { type: integer, description: Running time in the period }
+        sessions: { type: integer }
+        users: { type: integer }
+
+    UsageReport:
+      type: object
+      required: [from, to, group_by, rows, total_seconds, total_sessions]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        group_by: { type: string }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/UsageReportRow' }
+        total_seconds: { type: integer }
+        total_sessions: { type: integer }
+
+    ConcurrencyPoint:
+      type: object
+      required: [t, peak, avg]
+      properties:
+        t: { type: string, format: date-time, description: Start of the bucket }
+        peak: { type: integer }
+        avg: { type: number }
+
+    ConcurrencyReport:
+      type: object
+      required: [from, to, bucket, points, peak, peak_at]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        bucket: { type: string, enum: [hour, day] }
+        points:
+          type: array
+          items: { $ref: '#/components/schemas/ConcurrencyPoint' }
+        peak: { type: integer }
+        peak_at: { type: [string, 'null'], format: date-time }
+
+    DockerRuntime:
+      type: object
+      required: [name, label, description, available, docker_in_docker]
+      properties:
+        name: { type: string, description: 'Value of Workspace.runtime (empty: Docker default, usually runc)' }
+        label: { type: string }
+        description: { type: string }
+        available: { type: boolean, description: Docker on this host has it }
+        docker_in_docker: { type: boolean, description: Sessions may run Docker inside with this runtime }
+
+    CommitRequest:
+      type: object
+      required: [image]
+      properties:
+        image: { type: string, description: 'Reference of the new image, e.g. registry.example.com/team/dev-desktop:2026-12' }
+        push: { type: boolean, description: Push the image to its registry }
+        registry_username: { type: string }
+        registry_password: { type: string }
+        create_workspace: { type: boolean, description: Add a workspace that launches the new image, copied from the session's workspace }
+        workspace_name: { type: string }
+
+    ImageJob:
+      type: object
+      required: [id, session_id, image, state, step, error, started_at, finished_at, image_id, workspace_id]
+      properties:
+        id: { type: string }
+        session_id: { type: string }
+        image: { type: string }
+        state: { type: string, enum: [running, done, failed] }
+        step: { type: string, description: 'committing, cleaning, pushing, creating workspace, done' }
+        error: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        image_id: { type: string }
+        workspace_id: { type: [string, 'null'], format: uuid }

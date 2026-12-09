@@ -36,6 +36,44 @@ path; the compose file pins a major version for that reason.
 
 ## Version notes
 
+### 0.4.0
+
+Migration `00004_security` runs on start and needs no action. It adds the
+web filter, egress gateway, recording, usage and log forwarding tables. It
+also seeds usage history with one span per existing session, from ready to
+end; earlier pauses and stops are not known.
+
+- **Two new listeners inside the manager container**: the filtering proxy
+  (`:3128`) and DNS resolver (`:53`) for sessions with a web filter or an
+  egress gateway. Session containers reach them over their private networks.
+  Do not publish them. Set `WEBTOPUI_EGRESS_LISTEN=` (empty) to turn egress
+  control off; sessions that need it then fail to launch.
+- **The manager joins each session network at a fixed address**, the last
+  usable one, e.g. `.14` in a /28. This keeps proxy and DNS settings valid
+  across manager restarts. Networks joined by 0.3 keep their old address
+  until the session ends.
+- **Sessions started under 0.3 keep running** but have no thumbnails, cannot
+  be recorded and are not egress-controlled. Relaunch them to get these.
+  Usage limits apply to them from the upgrade on.
+- **Usage limits stop sessions.** Once a limit is set (system, group or
+  workspace), a session over it is stopped within a minute, and launches,
+  starts and resumes answer `403 usage_limit`. No limit is set by default.
+- **The gateway now refuses Selkies' computer-use and recording routes**
+  (`/computer-use`, `/record_*`, `/api/recording`) with 403. Only the manager
+  uses them, over the container's address.
+- **`GET /metrics`** is new on the dashboard origin. It answers `401` unless
+  the caller has `WEBTOPUI_METRICS_TOKEN` or the `metrics.view` permission.
+- **Built-in roles**: *Auditor* gains `reports.view`, `recordings.view` and
+  `recordings.download`. A new *Monitoring* role (`metrics.view`) is meant
+  for API keys of monitoring systems. Custom roles get no new permissions;
+  add them as needed.
+- **VPN egress gateways** need `/dev/net/tun` on the Docker host. The
+  manager starts gluetun containers with `NET_ADMIN`. See
+  [install.md](install.md#egress-gateways-vpn).
+- **Recordings** are stored on the data volume by default
+  (`/data/recordings`). Plan disk space, or set an S3-compatible bucket in
+  *Admin → Recordings → Storage* before turning recording on.
+
 ### 0.2.0
 
 Migration `00003_teams` runs on start and needs no action.

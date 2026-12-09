@@ -14,6 +14,8 @@ import { formatDateTime, formatRelative } from '@/lib/utils';
 import { BannerAlert } from './BannerAlert';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExpiresIn } from './ExpiresIn';
+import { RecordedBadge, SessionNetworkBadges } from './SessionBadges';
+import { SessionPreview } from './SessionPreview';
 import { SessionStateBadge } from './SessionStateBadge';
 import { ShareDialog } from './ShareDialog';
 import { WorkspaceThumb } from './WorkspaceThumb';
@@ -74,6 +76,7 @@ export function SessionCard({ session }: { session: Session }) {
 
   return (
     <Card data-testid="session-card" data-session-id={session.id} data-state={state}>
+      <SessionPreview session={session} onOpen={open} />
       <div className="flex gap-4 p-4">
         <WorkspaceThumb src={session.thumbnail_url} className="size-14" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -89,6 +92,11 @@ export function SessionCard({ session }: { session: Session }) {
               </Badge>
             )}
           </div>
+          {(session.recording_notice || session.web_filtered || session.egress_gateway) && (
+            <div className="flex flex-wrap gap-1">
+              <SessionNetworkBadges session={session} />
+            </div>
+          )}
           <p className="text-xs text-muted-foreground" title={formatDateTime(session.created_at)}>
             Started {formatRelative(session.created_at, now)}
           </p>
@@ -176,8 +184,10 @@ export function SharedSessionCard({ session }: { session: Session }) {
   const navigate = useNavigate();
   const ready = session.state === 'ready';
   const viewer = session.access === 'viewer';
+  const open = () => void navigate({ to: '/sessions/$id', params: { id: session.id } });
   return (
     <Card data-testid="shared-session-card" data-session-id={session.id} data-state={session.state}>
+      <SessionPreview session={session} onOpen={open} />
       <div className="flex gap-4 p-4">
         <WorkspaceThumb src={session.thumbnail_url} className="size-14" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -188,10 +198,13 @@ export function SharedSessionCard({ session }: { session: Session }) {
             <SessionStateBadge state={session.state} />
           </div>
           <p className="text-xs text-muted-foreground">Shared by {session.username}</p>
-          <Badge variant={viewer ? 'secondary' : 'warning'}>
-            {viewer ? <Eye aria-hidden /> : <MousePointer2 aria-hidden />}
-            {viewer ? 'View only' : 'View and control'}
-          </Badge>
+          <div className="flex flex-wrap gap-1">
+            <Badge variant={viewer ? 'secondary' : 'warning'}>
+              {viewer ? <Eye aria-hidden /> : <MousePointer2 aria-hidden />}
+              {viewer ? 'View only' : 'View and control'}
+            </Badge>
+            {session.recording_notice && <RecordedBadge />}
+          </div>
         </div>
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-4 py-3">
@@ -199,7 +212,7 @@ export function SharedSessionCard({ session }: { session: Session }) {
           size="sm"
           disabled={!ready}
           title={ready ? undefined : 'The owner has not started this session'}
-          onClick={() => void navigate({ to: '/sessions/$id', params: { id: session.id } })}
+          onClick={open}
           data-testid="shared-session-open"
         >
           <Maximize2 aria-hidden />

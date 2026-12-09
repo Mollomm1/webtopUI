@@ -76,6 +76,9 @@ func (m *Manager) cleanup(id string) {
 		// The launch may have created the container before recording it.
 		cid = m.rt.ContainerName(id)
 	}
+	m.stopRecording(ctx, s, "terminated")
+	m.unregisterEgress(id)
+	m.forgetThumbnail(id)
 	if err := m.rt.Remove(ctx, cid, nid); err != nil {
 		m.log.Warn("cleanup failed; will retry", "session", id, "err", err)
 		return
@@ -144,6 +147,11 @@ func (m *Manager) doStop(id, containerID string, paused bool) {
 	if paused {
 		_ = m.rt.Unpause(ctx, containerID)
 	}
+	if s, err := m.st.GetSession(ctx, id); err == nil {
+		m.stopRecording(ctx, s, "stopped")
+	}
+	m.unregisterEgress(id)
+	m.forgetThumbnail(id)
 	if err := m.rt.Stop(ctx, containerID); err != nil && !docker.IsNotFound(err) {
 		m.log.Warn("stop session", "session", id, "err", err)
 		msg := "stop failed: " + err.Error()
@@ -165,6 +173,9 @@ func (m *Manager) StartStopped(ctx context.Context, id string, a Actor) (*store.
 	}
 	if s.State != store.StateStopped {
 		return nil, ErrWrongState
+	}
+	if err := m.checkSessionUsage(ctx, s); err != nil {
+		return nil, err
 	}
 	if !m.claim(id) {
 		return nil, ErrWrongState
@@ -208,6 +219,7 @@ func (m *Manager) doStart(id string) {
 	}
 	_ = m.st.SetSessionContainer(ctx, id, nil, nil, &ip)
 	s.ContainerIP = &ip
+	m.registerEgress(s)
 	pw, err := m.keys.Open(s.AuthSecretEnc, []byte(s.ID))
 	if err != nil {
 		fail("credentials", err)
@@ -220,6 +232,15 @@ func (m *Manager) doStart(id string) {
 	if err := m.provision(ctx, s); err != nil { // a restart empties Selkies' token table
 		fail("tokens", err)
 		return
+	}
+	if s.Recording {
+		if err := m.startRecording(ctx, s); err != nil {
+			// Fail closed: a recorded session does not run unrecorded.
+			_ = m.rt.Stop(ctx, deref(s.ContainerID))
+			m.unregisterEgress(id)
+			fail("recording", err)
+			return
+		}
 	}
 	if ok, _ := m.st.MarkReady(ctx, id); ok {
 		m.invalidate(id)
@@ -239,7 +260,12 @@ func (m *Manager) Pause(ctx context.Context, id string, a Actor, reason string) 
 	}
 	defer m.release(id)
 	m.streams.DisconnectSession(id)
+	m.stopRecording(ctx, s, "paused")
+	m.forgetThumbnail(id)
 	if err := m.rt.Pause(ctx, deref(s.ContainerID)); err != nil {
+		if s.Recording {
+			_ = m.startRecording(context.WithoutCancel(ctx), s)
+		}
 		return nil, err
 	}
 	if ok, err := m.st.SetPaused(ctx, id, true); err != nil || !ok {
@@ -260,12 +286,25 @@ func (m *Manager) Resume(ctx context.Context, id string, a Actor) (*store.Sessio
 	if err != nil {
 		return nil, err
 	}
-	if s.State != store.StatePaused || !m.claim(id) {
+	if s.State != store.StatePaused {
+		return nil, ErrWrongState
+	}
+	if err := m.checkSessionUsage(ctx, s); err != nil {
+		return nil, err
+	}
+	if !m.claim(id) {
 		return nil, ErrWrongState
 	}
 	defer m.release(id)
 	if err := m.rt.Unpause(ctx, deref(s.ContainerID)); err != nil {
 		return nil, err
+	}
+	if s.Recording {
+		if err := m.startRecording(ctx, s); err != nil {
+			// Fail closed: stay paused rather than run unrecorded.
+			_ = m.rt.Pause(context.WithoutCancel(ctx), deref(s.ContainerID))
+			return nil, err
+		}
 	}
 	if _, err := m.st.SetPaused(ctx, id, false); err != nil {
 		return nil, err

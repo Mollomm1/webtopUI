@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 )
+
+var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type Kind string
 
@@ -16,6 +19,14 @@ const (
 	Bool Kind = "bool"
 	Int  Kind = "int"
 	Enum Kind = "enum"
+	// Ref holds the id of another object (Def.Ref names its kind), or "" for none.
+	Ref Kind = "ref"
+)
+
+// Kinds of objects a Ref setting points to.
+const (
+	RefWebFilter     = "web_filter"
+	RefEgressGateway = "egress_gateway"
 )
 
 type Scope string
@@ -44,6 +55,10 @@ type Def struct {
 	// Launch marks keys an API integration may override per launch
 	// (the last resolution layer, PLAN §6.4).
 	Launch bool `json:"launch"`
+	// Ref names what a Ref setting points to (RefWebFilter, RefEgressGateway).
+	Ref string `json:"ref,omitempty"`
+	// NoneLabel names the empty value of a Ref setting ("No filtering").
+	NoneLabel string `json:"none_label,omitempty"`
 }
 
 // Policy keys.
@@ -81,6 +96,26 @@ const (
 	Watermark         = "watermark"
 	WatermarkLocation = "watermark_location"
 	InternetAccess    = "internet_access"
+
+	WebFilter        = "web_filter"
+	EgressGateway    = "egress_gateway"
+	EgressUserChoice = "egress_user_choice"
+
+	Recording          = "recording"
+	RecordingRetention = "recording_retention_days"
+	RecordingNotice    = "recording_notice"
+
+	UsageHoursDay   = "usage_hours_day"
+	UsageHoursWeek  = "usage_hours_week"
+	UsageHoursMonth = "usage_hours_month"
+	UsageHoursTotal = "usage_hours_total"
+	UsageLimitScope = "usage_limit_scope"
+)
+
+// Usage limit scopes: each user has their own budget, or a group's members share one.
+const (
+	UsageScopeUser  = "user"
+	UsageScopeGroup = "group"
 )
 
 // Keepalive expiration actions.
@@ -107,6 +142,8 @@ const (
 	catWatermark = "Watermark"
 	catNetwork   = "Network"
 	catSecurity  = "Security"
+	catRecording = "Recording"
+	catUsage     = "Usage limits"
 )
 
 func ip(i int) *int { return &i }
@@ -234,6 +271,59 @@ var Defs = []Def{
 		Description: "Off: the session's own network has no route out; it reaches only the Docker networks its workspace joins.",
 		Scopes:      all},
 
+	{Key: WebFilter, Type: Ref, Ref: RefWebFilter, Category: catNetwork, Default: "", NoneLabel: "No filtering",
+		Label:       "Web filter",
+		Description: "Filter the session's web traffic with this policy (allow and deny lists, categories, safe search). Traffic then leaves only through webtopUI's filtering proxy; other protocols have no route out.",
+		Scopes:      all},
+	{Key: EgressGateway, Type: Ref, Ref: RefEgressGateway, Category: catNetwork, Default: "", NoneLabel: "Direct",
+		Label:       "Egress gateway",
+		Description: "Send the session's internet traffic through this VPN or proxy gateway. Direct: through the Docker host.",
+		Scopes:      all},
+	{Key: EgressUserChoice, Type: Bool, Category: catNetwork, Default: false,
+		Label:       "Users choose the gateway",
+		Description: "Let users pick, at launch, one of the user-selectable gateways assigned to their groups instead of the gateway above.",
+		Scopes:      all},
+
+	{Key: Recording, Type: Bool, Category: catRecording, Default: false,
+		Label:       "Record sessions",
+		Description: "Record the session's screen (video, no sound) from launch to the end. A session that cannot be recorded does not start.",
+		Scopes:      all},
+	{Key: RecordingRetention, Type: Int, Category: catRecording, Default: 90, Min: ip(1), Max: ip(3650), Unit: "days",
+		ZeroLabel:   "Keep forever",
+		Label:       "Keep recordings for",
+		Description: "Delete recordings this many days after they end.",
+		Scopes:      all},
+	{Key: RecordingNotice, Type: Bool, Category: catRecording, Default: true,
+		Label:       "Tell users",
+		Description: "Show a notice on the dashboard and the session page that the session is recorded.",
+		Scopes:      all},
+
+	{Key: UsageHoursDay, Type: Int, Category: catUsage, Default: 0, Min: ip(1), Max: ip(24), Unit: "hours",
+		ZeroLabel:   "No limit",
+		Label:       "Hours per day",
+		Description: "Running time allowed per calendar day. Sessions that reach it are deleted; launches are refused until the next day.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: UsageHoursWeek, Type: Int, Category: catUsage, Default: 0, Min: ip(1), Max: ip(168), Unit: "hours",
+		ZeroLabel:   "No limit",
+		Label:       "Hours per week",
+		Description: "Running time allowed per week (Monday to Sunday).",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: UsageHoursMonth, Type: Int, Category: catUsage, Default: 0, Min: ip(1), Max: ip(744), Unit: "hours",
+		ZeroLabel:   "No limit",
+		Label:       "Hours per month",
+		Description: "Running time allowed per calendar month.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: UsageHoursTotal, Type: Int, Category: catUsage, Default: 0, Min: ip(1), Max: ip(1000000), Unit: "hours",
+		ZeroLabel:   "No limit",
+		Label:       "Hours in total",
+		Description: "Running time allowed in total.",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+	{Key: UsageLimitScope, Type: Enum, Category: catUsage, Default: UsageScopeUser,
+		Options:     []string{UsageScopeUser, UsageScopeGroup},
+		Label:       "Count usage per",
+		Description: "user: every user has the hours above. group: the members of the group that sets the limits share them. Running time counts while a session is ready (not paused or stopped).",
+		Scopes:      []Scope{ScopeSystem, ScopeGroup}},
+
 	{Key: Require2FA, Type: Bool, Category: catSecurity, Default: false,
 		Label:       "Require two-factor authentication",
 		Description: "Users must sign in with a second factor (authenticator app or security key) and enroll one at their next sign-in. Applies to local and LDAP accounts; OIDC and SAML sign-ins rely on the identity provider.",
@@ -344,6 +434,15 @@ func (d *Def) normalize(v any) (any, error) {
 			}
 		}
 		return nil, fmt.Errorf("must be one of %v", d.Options)
+	case Ref:
+		s, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("must be a string")
+		}
+		if s != "" && !uuidRe.MatchString(s) {
+			return nil, fmt.Errorf("must be an id or empty")
+		}
+		return s, nil
 	}
 	return nil, fmt.Errorf("unsupported type")
 }
@@ -381,6 +480,7 @@ func SanitizeKnown(v map[string]any) Values {
 
 // GroupValues are the settings of one group the user belongs to.
 type GroupValues struct {
+	ID       string
 	Name     string
 	Priority int
 	Values   Values
@@ -478,6 +578,19 @@ func FromValues(v Values) Resolved {
 		}
 	}
 	return r
+}
+
+// Refs lists the ids of kind ref that values point to (for "is it in use" checks).
+func Refs(v Values, ref string) []string {
+	var out []string
+	for _, d := range Defs {
+		if d.Type == Ref && d.Ref == ref {
+			if s, _ := v[d.Key].(string); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 // Bool returns a bool value (false if missing or of another type).

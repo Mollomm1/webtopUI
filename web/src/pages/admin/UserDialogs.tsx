@@ -1,16 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { useCreateUser, useResetUserPassword, useUpdateUser } from '@/api/admin';
 import { useInfo } from '@/api/auth';
+import { useUserUsage } from '@/api/reports';
 import { fieldError } from '@/api/errors';
 import type { Group, User, UserRole } from '@/api/types';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { FormField, SwitchField } from '@/components/FormField';
 import { fromPairs, KeyValueEditor, toPairs, type KeyValuePair } from '@/components/KeyValueEditor';
 import { MultiSelect, type MultiSelectOption } from '@/components/MultiSelect';
+import { UsageLimitList } from '@/components/UsageLimits';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 
@@ -397,5 +400,45 @@ function ResetPasswordForm({ user, onDone }: { user: User; onDone: () => void })
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/* ---------------- Usage ---------------- */
+
+/** A user's running time against their usage limits. */
+export function UserUsageDialog({ user, onOpenChange }: { user: User | null; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={!!user} onOpenChange={onOpenChange}>
+      {user && (
+        <>
+          <DialogHeader>
+            <DialogTitle>Usage of {user.username}</DialogTitle>
+            <DialogDescription>
+              Running time against the usage limits of their groups (Settings, group policies: Usage limits).
+            </DialogDescription>
+          </DialogHeader>
+          <UserUsageBody userId={user.id} />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+function UserUsageBody({ userId }: { userId: string }) {
+  const usage = useUserUsage(userId);
+  if (usage.error) return <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />;
+  if (!usage.data) return <Spinner label="Loading usage…" />;
+  return (
+    <div data-testid="user-usage">
+      {!usage.data.limits.some((l) => l.limit_seconds > 0) && (
+        <p className="mb-3 text-sm text-muted-foreground">No usage limit applies to this user.</p>
+      )}
+      <UsageLimitList usage={usage.data} all />
+    </div>
   );
 }
