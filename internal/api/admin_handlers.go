@@ -48,6 +48,9 @@ func (a *API) putSystemSettings(w http.ResponseWriter, r *http.Request, c *reqCt
 		writeFieldErrors(w, errs)
 		return
 	}
+	if !a.refsExist(w, r, &v, "") {
+		return
+	}
 	if err := a.st.PutSystemSettings(r.Context(), v); err != nil {
 		a.storeError(w, err, "settings")
 		return
@@ -479,6 +482,9 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		writeFieldErrors(w, fields)
 		return
 	}
+	if !a.refsExist(w, r, p.Settings, "settings.") {
+		return
+	}
 	g, err := a.st.CreateGroup(r.Context(), p)
 	if err != nil {
 		a.storeError(w, err, "group")
@@ -505,6 +511,9 @@ func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	p, fields := in.patch(false)
 	if fields != nil {
 		writeFieldErrors(w, fields)
+		return
+	}
+	if !a.refsExist(w, r, p.Settings, "settings.") {
 		return
 	}
 	cur, err := a.st.GetGroup(r.Context(), r.PathValue("id"))
@@ -569,6 +578,7 @@ func (a *API) workspaceJSON(r *http.Request, w *store.Workspace) (workspaceJSON,
 		warn = append(warn, policy.PathRoutingWarning(sources...)...)
 	}
 	warn = append(warn, a.graphicsWarnings(r.Context(), w)...)
+	warn = append(warn, a.securityWarnings(r.Context(), w, sources)...)
 	if warn == nil {
 		warn = []policy.Warning{}
 	}
@@ -688,6 +698,8 @@ type workspaceInput struct {
 	GPU          *string         `json:"gpu"`
 	GPUDevice    *string         `json:"gpu_device"`
 	ForceWayland *bool           `json:"force_wayland"`
+	Runtime      *string         `json:"runtime"`
+	DinD         *bool           `json:"docker_in_docker"`
 	Enabled      *bool           `json:"enabled"`
 	Settings     *map[string]any `json:"settings"`
 	GroupIDs     *[]string       `json:"group_ids"`
@@ -897,10 +909,57 @@ func (in workspaceInput) patch(cur *store.Workspace) (store.WorkspacePatch, map[
 		}
 		p.Settings = &v
 	}
+	if in.Runtime != nil {
+		rt := strings.TrimSpace(*in.Runtime)
+		if rt != "" && !runtimeNameRe.MatchString(rt) {
+			f["runtime"] = "not a valid runtime name"
+		}
+		p.Runtime = &rt
+	}
+	p.DockerInDocker = in.DinD
+	// Check the combination the workspace ends up with.
+	rt, dind, gpu := "", false, "none"
+	if cur != nil {
+		rt, dind, gpu = cur.Runtime, cur.DockerInDocker, cur.GPU
+	}
+	if p.Runtime != nil {
+		rt = *p.Runtime
+	}
+	if p.DockerInDocker != nil {
+		dind = *p.DockerInDocker
+	}
+	if p.GPU != nil {
+		gpu = *p.GPU
+	}
+	if rt != "" && gpu != "" && gpu != runtime.GPUNone {
+		f["runtime"] = "GPU acceleration needs the Docker default runtime"
+	}
+	if dind && !runtime.RuntimeSupportsDinD(rt) {
+		f["docker_in_docker"] = "Docker inside sessions needs the Sysbox runtime (sysbox-runc)"
+	}
 	if len(f) == 0 {
 		f = nil
 	}
 	return p, f
+}
+
+var runtimeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// runtimeInstalled refuses a runtime Docker does not have.
+func (a *API) runtimeInstalled(w http.ResponseWriter, r *http.Request, p store.WorkspacePatch) bool {
+	if p.Runtime == nil || *p.Runtime == "" {
+		return true
+	}
+	ok, err := a.mgr.Runtime().HasRuntime(r.Context(), *p.Runtime)
+	if err != nil {
+		a.storeError(w, err, "docker")
+		return false
+	}
+	if !ok {
+		writeFieldErrors(w, map[string]string{"runtime": "Docker on this host has no runtime named " + *p.Runtime})
+		return false
+	}
+	return true
 }
 
 func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -917,7 +976,7 @@ func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 		fam := policy.FamilyCustom
 		p.Family = &fam
 	}
-	if !a.networksExist(w, r, p.Networks) {
+	if !a.networksExist(w, r, p.Networks) || !a.runtimeInstalled(w, r, p) || !a.refsExist(w, r, p.Settings, "settings.") {
 		return
 	}
 	ws, err := a.st.CreateWorkspace(r.Context(), p)
@@ -936,6 +995,7 @@ func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 	}
 	a.audit(r, c, "workspace.create", ws.Name, map[string]any{"image": ws.Image, "kind": ws.Kind, "gpu": ws.GPU,
 		"gpu_device": ws.GPUDevice, "force_wayland": ws.ForceWayland, "exec_hooks": ws.ExecHooks,
+		"runtime": ws.Runtime, "docker_in_docker": ws.DockerInDocker,
 		"run_override": ws.RunOverride, "networks": ws.Networks})
 	a.writeWorkspace(w, r, http.StatusCreated, ws)
 }
@@ -964,7 +1024,7 @@ func (a *API) updateWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 		writeFieldErrors(w, fields)
 		return
 	}
-	if !a.networksExist(w, r, p.Networks) {
+	if !a.networksExist(w, r, p.Networks) || !a.runtimeInstalled(w, r, p) || !a.refsExist(w, r, p.Settings, "settings.") {
 		return
 	}
 	ws, imageChanged, err := a.st.UpdateWorkspace(r.Context(), cur.ID, p)
@@ -985,6 +1045,9 @@ func (a *API) updateWorkspace(w http.ResponseWriter, r *http.Request, c *reqCtx)
 	if in.GPU != nil || in.GPUDevice != nil || in.ForceWayland != nil {
 		// Device passthrough widens what a session can reach: record it.
 		data["gpu"], data["gpu_device"], data["force_wayland"] = ws.GPU, ws.GPUDevice, ws.ForceWayland
+	}
+	if in.Runtime != nil || in.DinD != nil {
+		data["runtime"], data["docker_in_docker"] = ws.Runtime, ws.DockerInDocker
 	}
 	// So do commands run in sessions, run options and networks.
 	if in.ExecHooks != nil {

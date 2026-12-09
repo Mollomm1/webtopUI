@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, unwrap, unwrapVoid } from './client';
 import { qk, type HistoryParams } from './keys';
 import type {
+  CommitRequest,
   CreateUserRequest,
   Group,
   GroupInput,
@@ -271,6 +272,16 @@ export function useDockerNetworks(enabled = true) {
   });
 }
 
+/** OCI runtimes a workspace may use, and whether this Docker host has them. */
+export function useDockerRuntimes(enabled = true) {
+  return useQuery({
+    queryKey: qk.admin.dockerRuntimes,
+    queryFn: () => unwrap(api.GET('/admin/docker-runtimes')),
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
 /* ---------- Registry ---------- */
 
 export function useRegistry() {
@@ -369,5 +380,30 @@ export function useRevokeParticipant() {
         }),
       ),
     onSuccess: after,
+  });
+}
+
+/* ---------- Save a session as an image ---------- */
+
+export function useCommitSession() {
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: CommitRequest }) =>
+      unwrap(api.POST('/admin/sessions/{id}/commit', { params: { path: { id } }, body })),
+    meta: { silent: true },
+  });
+}
+
+/** Progress of a commit; polls every 2 s while it runs, and refreshes the workspaces when it is done. */
+export function useImageJob(id: string | undefined) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.admin.imageJob(id ?? ''),
+    queryFn: async () => {
+      const job = await unwrap(api.GET('/admin/image-jobs/{id}', { params: { path: { id: id! } } }));
+      if (job.state === 'done' && job.workspace_id) void qc.invalidateQueries({ queryKey: qk.admin.workspaces });
+      return job;
+    },
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.state === 'running' || !q.state.data ? 2_000 : false),
   });
 }

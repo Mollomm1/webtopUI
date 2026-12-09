@@ -166,6 +166,8 @@ type Spec struct {
 	DNSSearch  []string
 	ExtraHosts []string
 	Tmpfs      map[string]string
+	// Runtime is the OCI runtime ("" = Docker default).
+	Runtime string
 }
 
 // File is one file written into a container before it starts.
@@ -253,7 +255,7 @@ func (d *Driver) CreateNetwork(ctx context.Context, sessionID string, internal b
 			}
 		}
 		if d.self != "" {
-			if err := d.dc.NetworkConnectNoGateway(ctx, id, d.self); err != nil {
+			if err := d.join(ctx, id, subnet); err != nil {
 				_ = d.dc.NetworkRemove(ctx, id)
 				return "", fmt.Errorf("join manager to session network: %w", err)
 			}
@@ -341,6 +343,9 @@ func (d *Driver) CreateContainer(ctx context.Context, s Spec, networkID string) 
 		}
 	}
 	optional := s.Graphics.Apply(&hc, nvidiaRuntime)
+	if s.Runtime != "" {
+		hc.Runtime = s.Runtime
+	}
 
 	stop := 10
 	name := d.ContainerName(s.SessionID)
@@ -517,7 +522,47 @@ func (d *Driver) EnsureJoined(ctx context.Context, networkID string) error {
 	if d.self == "" || networkID == "" {
 		return nil
 	}
+	n, err := d.dc.NetworkInspect(ctx, networkID)
+	if err != nil {
+		return err
+	}
+	if _, ok := n.Containers[d.self]; ok {
+		return nil
+	}
+	for _, c := range n.IPAM.Config {
+		if p, err := netip.ParsePrefix(c.Subnet); err == nil && p.Addr().Is4() {
+			return d.join(ctx, networkID, p.Masked())
+		}
+	}
 	return d.dc.NetworkConnectNoGateway(ctx, networkID, d.self)
+}
+
+// join attaches the manager to a session network at a fixed address (the
+// subnet's last usable one), so the address sessions were given for the
+// manager (proxy, DNS, audit webhook) stays valid when a new manager
+// container replaces the old one. If that address is taken, Docker picks one.
+func (d *Driver) join(ctx context.Context, networkID string, subnet netip.Prefix) error {
+	if ip, ok := ManagerIP(subnet); ok {
+		err := d.dc.NetworkConnectNoGatewayIP(ctx, networkID, d.self, ip.String())
+		if err == nil {
+			return nil
+		}
+		d.log.Debug("fixed manager address unavailable; letting Docker choose", "network", networkID, "err", err)
+	}
+	return d.dc.NetworkConnectNoGateway(ctx, networkID, d.self)
+}
+
+// ManagerIP is the manager's fixed address in a session subnet: the last
+// address before the broadcast address.
+func ManagerIP(subnet netip.Prefix) (netip.Addr, bool) {
+	subnet = subnet.Masked()
+	if !subnet.Addr().Is4() || subnet.Bits() > 29 {
+		return netip.Addr{}, false
+	}
+	b := subnet.Addr().As4()
+	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	v += (uint32(1) << (32 - subnet.Bits())) - 2
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
 }
 
 // tarFiles builds a tar archive of files (paths absolute), creating parent
@@ -674,5 +719,35 @@ func (d *Driver) UserNetworks(ctx context.Context) ([]docker.NetworkSummary, err
 		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// SelfSubnets are the subnets of the Docker networks the manager's container
+// is on (its compose network with the database, …), so the egress proxy can
+// refuse them even when an admin allows a wider private range. Empty when
+// the manager does not run in a container.
+func (d *Driver) SelfSubnets(ctx context.Context) ([]netip.Prefix, error) {
+	if d.self == "" {
+		return nil, nil
+	}
+	cj, err := d.dc.ContainerInspect(ctx, d.self)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, n := range cj.NetworkSettings.Networks {
+		if n.NetworkID == "" {
+			continue
+		}
+		ns, err := d.dc.NetworkInspect(ctx, n.NetworkID)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range ns.IPAM.Config {
+			if p, err := netip.ParsePrefix(c.Subnet); err == nil {
+				out = append(out, p.Masked())
+			}
+		}
+	}
 	return out, nil
 }

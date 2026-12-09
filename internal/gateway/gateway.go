@@ -238,6 +238,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, sessionID, base 
 		g.connect(w, r, sessionID, base)
 		return
 	}
+	if managerOnlyPath(r.URL.EscapedPath(), base) || managerOnlyPath(r.URL.Path, base) {
+		g.deny(w, r, http.StatusForbidden, "This endpoint is not available through the gateway.")
+		return
+	}
 	c, err := r.Cookie(g.DeskCookieName())
 	if err != nil {
 		g.deny(w, r, http.StatusUnauthorized, "Open this desktop from the webtopUI dashboard.")

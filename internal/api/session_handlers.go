@@ -31,6 +31,17 @@ func (a *API) listCatalog(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 			break
 		}
 	}
+	sys, err := a.st.GetSystemSettings(r.Context())
+	if err != nil {
+		a.storeError(w, err, "catalog")
+		return
+	}
+	groups, err := a.st.UserGroupValues(r.Context(), c.user.ID)
+	if err != nil {
+		a.storeError(w, err, "catalog")
+		return
+	}
+	var choices []egressChoiceJSON // loaded once, when a workspace lets the user choose
 	out := make([]catalogItemJSON, 0, len(ws))
 	for _, x := range ws {
 		j := catalogItemJSON{ID: x.ID, Name: x.Name, Description: x.Description, Categories: x.Categories,
@@ -43,6 +54,28 @@ func (a *API) listCatalog(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		}
 		if j.LaunchForm == nil {
 			j.LaunchForm = []store.LaunchField{}
+		}
+		pol := policy.Resolve(sys, groups, x.Settings)
+		j.Recording = pol.Bool(policy.Recording)
+		j.EgressChoices = []egressChoiceJSON{}
+		if pol.Bool(policy.InternetAccess) {
+			if gw := pol.String(policy.EgressGateway); gw != "" {
+				j.EgressDefault = &gw
+			}
+			if pol.Bool(policy.EgressUserChoice) {
+				if choices == nil {
+					cs, err := a.st.UserEgressChoices(r.Context(), c.user.ID)
+					if err != nil {
+						a.storeError(w, err, "catalog")
+						return
+					}
+					choices = []egressChoiceJSON{}
+					for _, c := range cs {
+						choices = append(choices, egressChoiceJSON{ID: c.ID, Name: c.Name, Description: c.Description})
+					}
+				}
+				j.EgressChoices = choices
+			}
 		}
 		out = append(out, j)
 	}
@@ -171,6 +204,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		PersistentProfile *bool             `json:"persistent_profile"`
 		UserID            string            `json:"user_id"`
 		PolicyOverrides   map[string]any    `json:"policy_overrides"`
+		EgressGatewayID   string            `json:"egress_gateway_id"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -212,10 +246,14 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	s, err := a.mgr.Launch(r.Context(), sessions.LaunchRequest{User: target, Actor: c.actor(), WorkspaceID: req.WorkspaceID,
 		Language: req.Language, Timezone: req.Timezone, ClientIP: c.ip, LaunchValues: req.LaunchValues, Network: req.Network,
-		PersistentProfile: req.PersistentProfile, PolicyOverrides: overrides})
+		PersistentProfile: req.PersistentProfile, PolicyOverrides: overrides, EgressGatewayID: req.EgressGatewayID})
 	var inUse *store.ProfileInUseError
 	var le *sessions.LaunchError
+	var ul *sessions.UsageLimitError
 	switch {
+	case errors.As(err, &ul):
+		writeError(w, http.StatusForbidden, "usage_limit", ul.Error())
+		return
 	case errors.As(err, &le):
 		writeFieldErrors(w, le.Fields)
 		return
@@ -346,7 +384,11 @@ func (a *API) lifecycle(w http.ResponseWriter, r *http.Request, c *reqCtx, actio
 		return
 	}
 	s, err := fn(s)
+	var ul *sessions.UsageLimitError
 	switch {
+	case errors.As(err, &ul):
+		writeError(w, http.StatusForbidden, "usage_limit", ul.Error())
+		return
 	case errors.Is(err, sessions.ErrWrongState):
 		writeError(w, http.StatusConflict, "wrong_state", err.Error())
 		return
@@ -731,8 +773,19 @@ func (a *API) adminSessionDetail(w http.ResponseWriter, r *http.Request, c *reqC
 		a.storeError(w, err, "session")
 		return
 	}
+	recs := []recordingJSON{}
+	if c.can(rbac.RecordingsView) {
+		rs, err := a.st.SessionRecordings(r.Context(), s.ID)
+		if err != nil {
+			a.storeError(w, err, "session")
+			return
+		}
+		for _, x := range rs {
+			recs = append(recs, toRecordingJSON(x))
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"session": a.toSessionJSON(r.Context(), s, accessAdmin, nil, true),
-		"participants": ps, "events": es})
+		"participants": ps, "events": es, "recordings": recs})
 }
 
 func (a *API) terminateSession(w http.ResponseWriter, r *http.Request, c *reqCtx) {

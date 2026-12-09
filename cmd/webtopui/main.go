@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,10 +23,13 @@ import (
 	"webtopui/internal/config"
 	"webtopui/internal/db"
 	"webtopui/internal/docker"
+	"webtopui/internal/egress"
 	"webtopui/internal/gateway"
+	"webtopui/internal/recordings"
 	"webtopui/internal/runtime"
 	"webtopui/internal/server"
 	"webtopui/internal/sessions"
+	"webtopui/internal/siem"
 	"webtopui/internal/store"
 	"webtopui/web"
 )
@@ -127,13 +131,45 @@ func run(configPath string) error {
 	mgr := sessions.NewManager(cfg, st, rt, keys, log)
 	gw := gateway.New(cfg, mgr, st, keys, log)
 	mgr.SetStreams(gw)
-	a := api.New(api.Deps{Config: cfg, Store: st, Manager: mgr, Gateway: gw, Registry: reg, Keys: keys, Log: log, Version: version})
+	recs := recordings.New(st, keys, cfg.DataDir)
+	mgr.SetRecordings(recs)
+	var eg *egress.Service
+	if cfg.Egress.Listen != "" {
+		// Sessions never reach other sessions or the manager's own networks
+		// (the database), even when an admin allows a wider private range.
+		blocked := []netip.Prefix{cfg.SessionPool}
+		if own, err := rt.SelfSubnets(ctx); err != nil {
+			log.Warn("egress: cannot list the manager's networks", "err", err)
+		} else {
+			blocked = append(blocked, own...)
+		}
+		eg = egress.New(egress.Config{
+			Listen:          cfg.Egress.Listen,
+			DNSListen:       cfg.Egress.DNSListen,
+			AllowedNetworks: cfg.EgressAllowed,
+			Blocked:         blocked,
+			DataDir:         cfg.DataDir,
+			GluetunImage:    cfg.Egress.GluetunImage,
+		}, st, rt, keys, log)
+		eg.SetEventSink(mgr.SystemEvent)
+		mgr.SetEgress(eg)
+	}
+	fwd := siem.New(st, keys, log)
+	fwd.SetHost(cfg.Public.Hostname())
+	a := api.New(api.Deps{Config: cfg, Store: st, Manager: mgr, Gateway: gw, Registry: reg, Keys: keys, Egress: eg,
+		SIEM: fwd, Recs: recs, Log: log, Version: version})
 	if err := bootstrap(ctx, cfg, st, a, log); err != nil {
 		return err
+	}
+	if eg != nil {
+		if err := eg.Start(ctx); err != nil {
+			return fmt.Errorf("egress proxy: %w", err)
+		}
 	}
 	if err := mgr.Start(ctx); err != nil {
 		return err
 	}
+	go fwd.Start(ctx)
 
 	srv := server.New(cfg, a, gw, st, web.FS(), log)
 	tlsSetup, err := server.SetupTLS(ctx, cfg, log)
@@ -205,6 +241,9 @@ func run(configPath string) error {
 		_ = webhookSrv.Shutdown(sctx)
 	}
 	mgr.Shutdown(sctx)
+	if eg != nil {
+		eg.Shutdown(sctx)
+	}
 	return nil
 }
 

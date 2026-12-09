@@ -200,7 +200,7 @@ func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 
 // UserGroupValues returns the policy settings of every group userID belongs to.
 func (s *Store) UserGroupValues(ctx context.Context, userID string) ([]policy.GroupValues, error) {
-	rows, err := s.pool.Query(ctx, `select g.name, g.priority, g.settings from groups g
+	rows, err := s.pool.Query(ctx, `select g.id::text, g.name, g.priority, g.settings from groups g
 		join group_members m on m.group_id = g.id where m.user_id = $1`, userID)
 	if err != nil {
 		return nil, err
@@ -210,7 +210,7 @@ func (s *Store) UserGroupValues(ctx context.Context, userID string) ([]policy.Gr
 	for rows.Next() {
 		var gv policy.GroupValues
 		var b []byte
-		if err := rows.Scan(&gv.Name, &gv.Priority, &b); err != nil {
+		if err := rows.Scan(&gv.ID, &gv.Name, &gv.Priority, &b); err != nil {
 			return nil, err
 		}
 		gv.Values = decodeValues(policy.ScopeGroup, b)

@@ -27,7 +27,7 @@ No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
 - [x] **S2** Selkies secure mode PoC: `SELKIES_MASTER_TOKEN`, `POST /api/tokens`, viewer/controller roles, revoke ([result](docs/spikes/s2-secure-mode.md), done in Phase 2; `TestSecureMode` integration test)
 - [x] **S3** Policy matrix: verify every DLP env var and `|locked` on webtop flavors and top LSIO app images; record results as test fixtures ([result](docs/spikes/s3-policy-matrix.md): 6 images, fixtures in `test/integration/testdata`)
 - [x] **S4** Lifecycle bench: cold/warm start times, readiness signal, pause/unpause and stop/start reconnect behavior ([result](docs/spikes/s4-lifecycle.md); pause and stop/start measured in Phase 2)
-- [ ] **S5** Recording PoC: `SELKIES_RECORDING_SOCKET` → ffmpeg → MP4 (audio?); capture audit-webhook payload samples (deferred to Phase 3, recording)
+- [x] **S5** Recording PoC ([result](docs/spikes/s5-recording.md), done in Phase 3: Selkies 2.3's own recorder through the computer-use API instead of `SELKIES_RECORDING_SOCKET` and ffmpeg; video only)
 - [x] **S6** Input-idle detection approach ([result](docs/spikes/s6-idle.md), done in Phase 2: the gateway classifies client→server WebSocket messages)
 - [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only) (deferred: only path routing needs it)
 - [x] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md` (`cmd/webtopui-agent` arrives with Phase 4)
@@ -130,18 +130,19 @@ All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md#phase
 **Goal:** cover the features Kasm needs a license for (recording, web-filter
 categorization), plus the controls security teams ask for.
 
-- [ ] **Web filtering**: policies (allow/deny lists, deny-by-default, safe search, categories via open lists, TLS-bypass list). Enforced by browser enterprise policies, a filtering egress proxy, and DNS.
-- [ ] **Egress gateways**: per-session VPN/proxy via `gluetun`-style gateway containers; group-assigned or user-selectable
-- [ ] **Session recording**: recorder from the Selkies recording socket; S3-compatible upload with path templates; retention; audited playback and download
-- [ ] **SIEM forwarding**: syslog (RFC 5424), Splunk HEC, generic HTTP/webhook sinks
-- [ ] **Usage limits**: hours per day/week/month/total, per user or group
-- [ ] Reports: usage, concurrency, per-image, per-user; CSV export; Prometheus `/metrics`
-- [ ] Optional runtimes per workspace: gVisor (`runsc`), Sysbox (for DinD)
-- [ ] Create image from session (`docker commit`, optional push)
-- [ ] Session thumbnails on dashboard
-- [ ] Threat model document; internal security review of the gateway
+- [x] **Web filtering**: policies (allow/deny lists, deny-by-default, safe search, categories via open lists, TLS-bypass list). Enforced by browser enterprise policies, a filtering egress proxy, and DNS ([ADR 0018](docs/adr/0018-egress-proxy-and-web-filtering.md); categories imported from UT1)
+- [x] **Egress gateways**: per-session VPN/proxy via `gluetun`-style gateway containers; group-assigned or user-selectable ([ADR 0019](docs/adr/0019-egress-gateways.md); gluetun containers or an upstream proxy)
+- [x] **Session recording**: recorder from the Selkies recording socket; S3-compatible upload with path templates; retention; audited playback and download ([ADR 0020](docs/adr/0020-session-recording.md); Selkies 2.3's own recorder driven through its computer-use API instead of the socket, per S5)
+- [x] **SIEM forwarding**: syslog (RFC 5424), Splunk HEC, generic HTTP/webhook sinks ([ADR 0021](docs/adr/0021-siem-forwarding.md))
+- [x] **Usage limits**: hours per day/week/month/total, per user or group ([ADR 0022](docs/adr/0022-usage-accounting-and-limits.md))
+- [x] Reports: usage, concurrency, per-image, per-user; CSV export; Prometheus `/metrics` ([docs/api.md](docs/api.md#reports-metrics-and-recordings))
+- [x] Optional runtimes per workspace: gVisor (`runsc`), Sysbox (for DinD) ([ADR 0023](docs/adr/0023-sandboxed-runtimes-and-commit.md))
+- [x] Create image from session (`docker commit`, optional push) ([ADR 0023](docs/adr/0023-sandboxed-runtimes-and-commit.md))
+- [x] Session thumbnails on dashboard
+- [x] Threat model document; internal security review of the gateway ([threat model](docs/security/threat-model.md), [gateway review](docs/security/gateway-review.md))
 
 **Exit criteria:** recorded session is downloadable and audited; filtered browser blocks a deny-listed and a categorized domain; all session traffic for a group exits through a VPN gateway.
+All three met on 2026-12-09; evidence in [docs/testing.md](docs/testing.md#phase-3-exit-criteria).
 
 ---
 

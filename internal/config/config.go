@@ -57,6 +57,9 @@ type Config struct {
 	Bootstrap BootstrapConfig `yaml:"bootstrap"`
 	Log       LogConfig       `yaml:"log"`
 	Security  SecurityConfig  `yaml:"security"`
+	Egress    EgressConfig    `yaml:"egress"`
+	Usage     UsageConfig     `yaml:"usage"`
+	Metrics   MetricsConfig   `yaml:"metrics"`
 
 	// Derived, filled by Validate.
 	Public        *url.URL       `yaml:"-"`
@@ -64,6 +67,40 @@ type Config struct {
 	SessionPool   netip.Prefix   `yaml:"-"`
 	LoginLifetime time.Duration  `yaml:"-"`
 	LoginIdle     time.Duration  `yaml:"-"`
+	UsageLoc      *time.Location `yaml:"-"`
+	EgressAllowed []netip.Prefix `yaml:"-"`
+}
+
+// EgressConfig is the filtering proxy and DNS resolver that sessions with a
+// web filter or an egress gateway use as their only way out (ADR 0018).
+type EgressConfig struct {
+	// Listen is the HTTP proxy listener, reached by sessions at the
+	// manager's address on their own network. Empty disables web filtering
+	// and egress gateways (sessions that need them do not start).
+	Listen string `yaml:"listen" env:"WEBTOPUI_EGRESS_LISTEN"`
+	// DNSListen is the filtering DNS resolver (UDP and TCP). Empty disables it.
+	DNSListen string `yaml:"dns_listen" env:"WEBTOPUI_EGRESS_DNS_LISTEN"`
+	// AllowedNetworks are private address ranges every filtered session may
+	// reach through the proxy (intranet sites). Filter policies can add more.
+	AllowedNetworks []string `yaml:"allowed_networks" env:"WEBTOPUI_EGRESS_ALLOWED_NETWORKS"`
+	// GluetunImage runs VPN gateways.
+	GluetunImage string `yaml:"gluetun_image" env:"WEBTOPUI_GLUETUN_IMAGE"`
+}
+
+// DefaultGluetunImage runs VPN gateways unless egress.gluetun_image says otherwise.
+const DefaultGluetunImage = "qmcgaw/gluetun:v3.41.3"
+
+// UsageConfig controls usage accounting.
+type UsageConfig struct {
+	// Timezone sets where usage days, weeks and months begin.
+	Timezone string `yaml:"timezone" env:"WEBTOPUI_USAGE_TIMEZONE"`
+}
+
+// MetricsConfig protects the Prometheus endpoint.
+type MetricsConfig struct {
+	// Token, when set, lets Prometheus scrape /metrics with
+	// "Authorization: Bearer <token>". API keys with metrics.view work too.
+	Token string `yaml:"token" env:"WEBTOPUI_METRICS_TOKEN"`
 }
 
 type RoutingConfig struct {
@@ -155,6 +192,12 @@ func Default() *Config {
 			ImageCheckInterval: 6 * time.Hour,
 		},
 		Log: LogConfig{Level: "info", Format: "text"},
+		Egress: EgressConfig{
+			Listen:       ":3128",
+			DNSListen:    ":53",
+			GluetunImage: DefaultGluetunImage,
+		},
+		Usage: UsageConfig{Timezone: "UTC"},
 		Security: SecurityConfig{
 			PasswordMinLength: 10,
 			LockoutThreshold:  5,
@@ -373,6 +416,47 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("docker.bind_mount_roots: %q must be an absolute directory other than /", r)
 		}
 	}
+	ports := map[string]string{}
+	port := func(addr string) string { _, p, _ := net.SplitHostPort(addr); return p }
+	for name, addr := range map[string]string{"listen": c.Listen, "tls.http_listen": c.TLS.HTTPListen,
+		"webhook_listen": c.WebhookListen, "egress.listen": c.Egress.Listen} {
+		if addr == "" {
+			continue
+		}
+		p := port(addr)
+		if other, dup := ports[p]; dup {
+			return fmt.Errorf("%s and %s use the same port %s", name, other, p)
+		}
+		ports[p] = name
+	}
+	for name, addr := range map[string]string{"egress.listen": c.Egress.Listen, "egress.dns_listen": c.Egress.DNSListen} {
+		if addr == "" {
+			continue
+		}
+		if _, p, err := net.SplitHostPort(addr); err != nil || p == "" {
+			return fmt.Errorf("%s must be host:port or :port, got %q", name, addr)
+		}
+	}
+	c.EgressAllowed = nil
+	for _, s := range c.Egress.AllowedNetworks {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return fmt.Errorf("egress.allowed_networks: %q is not a CIDR", s)
+		}
+		c.EgressAllowed = append(c.EgressAllowed, p.Masked())
+	}
+	if c.Egress.GluetunImage == "" { // compose passes unset variables as ""
+		c.Egress.GluetunImage = DefaultGluetunImage
+	}
+	if c.Usage.Timezone == "" {
+		c.Usage.Timezone = "UTC"
+	}
+	if c.UsageLoc, err = time.LoadLocation(c.Usage.Timezone); err != nil {
+		return fmt.Errorf("usage.timezone: %v", err)
+	}
+	if c.Metrics.Token != "" && len(c.Metrics.Token) < 16 {
+		return fmt.Errorf("metrics.token must be at least 16 characters")
+	}
 	if (c.Bootstrap.AdminUsername == "") != (c.Bootstrap.AdminPassword == "") {
 		return fmt.Errorf("bootstrap.admin_username and bootstrap.admin_password must be set together")
 	}
@@ -416,6 +500,15 @@ func (c *Config) SessionOrigin(sessionID string) string {
 
 // SessionPathPrefix is the path prefix of a session in path mode.
 func SessionPathPrefix(sessionID string) string { return "/s/" + sessionID + "/" }
+
+// EgressPort is the port of the egress proxy ("" when disabled).
+func (c *Config) EgressPort() string {
+	if c.Egress.Listen == "" {
+		return ""
+	}
+	_, p, _ := net.SplitHostPort(c.Egress.Listen)
+	return p
+}
 
 // WebhookPort is the port of WebhookListen ("" when disabled).
 func (c *Config) WebhookPort() string {

@@ -21,7 +21,9 @@ import (
 
 	"webtopui/internal/auth"
 	"webtopui/internal/config"
+	"webtopui/internal/egress"
 	"webtopui/internal/policy"
+	"webtopui/internal/recordings"
 	"webtopui/internal/runtime"
 	"webtopui/internal/store"
 )
@@ -80,9 +82,19 @@ type Manager struct {
 	pulls    map[string]context.CancelFunc // workspace id → cancel
 	cache    map[string]cachedTarget
 	hooks    *rateGate // audit webhook rate limit
-	wg       sync.WaitGroup
-	ctx      context.Context
-	stop     context.CancelFunc
+
+	egress    *egress.Service      // web filtering and egress gateways (nil = off)
+	recs      *recordings.Store    // recording storage (nil = recording unavailable)
+	recording map[string]*recState // session id → current segment
+	cuHTTP    *http.Client         // Selkies computer-use API (recording, screenshots)
+	thumbMu   sync.Mutex
+	thumbs    map[string]*thumb
+	thumbSem  chan struct{}
+	jobs      imageJobs
+
+	wg   sync.WaitGroup
+	ctx  context.Context
+	stop context.CancelFunc
 }
 
 func NewManager(cfg *config.Config, st *store.Store, rt *runtime.Driver, keys *auth.Keys, log *slog.Logger) *Manager {
@@ -93,9 +105,18 @@ func NewManager(cfg *config.Config, st *store.Store, rt *runtime.Driver, keys *a
 		hc:       &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}},
 		launches: map[string]context.CancelFunc{}, ending: map[string]bool{}, busy: map[string]bool{},
 		pulls: map[string]context.CancelFunc{}, cache: map[string]cachedTarget{}, hooks: newRateGate(20, 200),
-		ctx: ctx, stop: stop,
+		recording: map[string]*recState{}, thumbs: map[string]*thumb{}, thumbSem: make(chan struct{}, 4),
+		jobs:   imageJobs{jobs: map[string]*ImageJob{}},
+		cuHTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}},
+		ctx:    ctx, stop: stop,
 	}
 }
+
+// SetEgress connects the egress proxy (set once at start).
+func (m *Manager) SetEgress(e *egress.Service) { m.egress = e }
+
+// SetRecordings connects recording storage (set once at start).
+func (m *Manager) SetRecordings(r *recordings.Store) { m.recs = r }
 
 // SetStreams connects the gateway (set once at start).
 func (m *Manager) SetStreams(s Streams) { m.streams = s }
@@ -111,6 +132,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err := m.Reconcile(ctx, true); err != nil {
 		return fmt.Errorf("reconcile: %w", err)
 	}
+	if err := m.st.SyncAllUsage(ctx); err != nil {
+		m.log.Warn("usage accounting repair", "err", err)
+	}
+	m.registerEgressAll(ctx)
+	m.recoverRecordings(ctx)
 	pulling, err := m.st.WorkspacesWithStatus(ctx, "pulling")
 	if err != nil {
 		return err
@@ -133,6 +159,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	m.loop(10*time.Second, m.reap)
 	m.loop(30*time.Second, m.flushActivity)
+	m.loop(time.Minute, m.enforceUsage)
+	if m.recs != nil {
+		m.loop(recordingCheckEvery, m.watchRecordings)
+		m.loop(10*time.Minute, m.expireRecordings)
+	}
 	m.loop(5*time.Minute, func(ctx context.Context) {
 		if err := m.Reconcile(ctx, false); err != nil {
 			m.log.Warn("periodic reconcile", "err", err)
@@ -222,6 +253,9 @@ type LaunchRequest struct {
 	PersistentProfile *bool
 	// PolicyOverrides apply last, only to launch-overridable keys (validated by the caller).
 	PolicyOverrides policy.Values
+	// EgressGatewayID picks a user-selectable egress gateway (with the
+	// egress_user_choice setting); "" = the policy's gateway.
+	EgressGatewayID string
 }
 
 // Launch validates and records a new session, then builds it in the background.
@@ -269,6 +303,44 @@ func (m *Manager) Launch(ctx context.Context, req LaunchRequest) (*store.Session
 	}
 	r := policy.ResolveLaunch(sys, groups, ws.Settings, req.PolicyOverrides)
 
+	pool, poolName := usagePool(r, req.User.ID, groups)
+	if us, err := m.usageStatus(ctx, r, pool, poolName); err == nil {
+		if err := us.limitError(); err != nil {
+			return nil, err
+		}
+	} else {
+		m.log.Warn("usage accounting", "user", req.User.Username, "err", err)
+	}
+	var filterID, gatewayID *string
+	if r.Bool(policy.InternetAccess) {
+		if f := r.String(policy.WebFilter); f != "" {
+			filterID = &f
+		}
+		gw := r.String(policy.EgressGateway)
+		if req.EgressGatewayID != "" && req.EgressGatewayID != gw {
+			ok := r.Bool(policy.EgressUserChoice)
+			if ok {
+				ok, err = m.st.CanSelectEgressGateway(ctx, req.User.ID, req.EgressGatewayID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !ok {
+				return nil, &LaunchError{Fields: map[string]string{"egress_gateway_id": "not a gateway you may choose"}}
+			}
+			gw = req.EgressGatewayID
+		}
+		if gw != "" {
+			gatewayID = &gw
+		}
+	}
+	if (filterID != nil || gatewayID != nil) && m.egress == nil {
+		return nil, errors.New("web filtering and egress gateways are not available on this server")
+	}
+	if r.Bool(policy.Recording) && m.recs == nil {
+		return nil, errors.New("session recording is not available on this server")
+	}
+
 	id := auth.RandomID(16)
 	secret := auth.RandomToken(24)
 	master, owner := auth.RandomToken(32), auth.RandomToken(32)
@@ -295,6 +367,11 @@ func (m *Manager) Launch(ctx context.Context, req LaunchRequest) (*store.Session
 		Network:          network,
 		LaunchValues:     values,
 		Banner:           ws.Banner,
+		Runtime:          ws.Runtime,
+		WebFilterID:      filterID,
+		EgressGatewayID:  gatewayID,
+		Recording:        r.Bool(policy.Recording),
+		UsagePool:        pool.GroupID,
 	}
 	switch ws.ProfileMode {
 	case store.ProfileEnforced:
@@ -440,12 +517,9 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		}
 		files = append(files, runtime.File{Path: policy.WatermarkPath, Content: png, Mode: 0o644})
 	}
-	netID, err := m.rt.CreateNetwork(ctx, sess.ID, !r.Bool(policy.InternetAccess))
-	if err != nil {
-		fail("network", err)
-		return
+	if sess.Recording {
+		files = append(files, recordingFiles()...)
 	}
-	_ = m.st.SetSessionContainer(ctx, sess.ID, nil, &netID, nil)
 	extra := ws.Networks
 	if ws.NetworkChoice == "user" {
 		extra = nil
@@ -453,11 +527,37 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 			extra = []string{*sess.Network}
 		}
 	}
+	controlled := egressControlled(sess)
+	if controlled {
+		if err := m.checkEgressNetworks(ctx, extra); err != nil {
+			fail("egress", err)
+			return
+		}
+	}
+	netID, err := m.rt.CreateNetwork(ctx, sess.ID, !r.Bool(policy.InternetAccess) || controlled)
+	if err != nil {
+		fail("network", err)
+		return
+	}
+	_ = m.st.SetSessionContainer(ctx, sess.ID, nil, &netID, nil)
 
 	env, err := m.containerEnv(ctx, sess, ws, user, r, secret, master, netID)
 	if err != nil {
 		fail("environment", err)
 		return
+	}
+	dns := ws.RunOverride.DNS
+	if controlled {
+		plan, err := m.egressPlan(ctx, sess, netID)
+		if err != nil {
+			fail("egress", err)
+			return
+		}
+		for k, v := range plan.Env {
+			env[k] = v
+		}
+		dns = plan.DNS
+		files = append(files, plan.Files...)
 	}
 	ro := ws.RunOverride
 	spec := runtime.Spec{
@@ -478,10 +578,11 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		Files:           files,
 		Networks:        extra,
 		Hostname:        ro.Hostname,
-		DNS:             ro.DNS,
+		DNS:             dns,
 		DNSSearch:       ro.DNSSearch,
 		ExtraHosts:      ro.ExtraHosts,
 		Tmpfs:           ro.Tmpfs,
+		Runtime:         ws.Runtime,
 	}
 	if !step(store.StateStarting) {
 		return
@@ -500,6 +601,7 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		return
 	}
 	sess.ContainerID, sess.ContainerIP = &inst.ContainerID, &inst.IP
+	m.registerEgress(sess)
 	if err := m.waitReady(ctx, sess, inst.ContainerID, inst.IP, secret); err != nil {
 		fail("ready", err)
 		return
@@ -509,6 +611,12 @@ func (m *Manager) build(ctx context.Context, sess *store.Session, ws *store.Work
 		return
 	}
 	m.runLaunchHooks(ctx, sess, ws, user)
+	if sess.Recording {
+		if err := m.startRecording(ctx, sess); err != nil {
+			fail("recording", err)
+			return
+		}
+	}
 	if ok, err := m.st.MarkReady(ctx, sess.ID); err != nil || !ok {
 		return
 	}
@@ -552,7 +660,8 @@ func ReservedEnv(k string) bool {
 		"NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES", "PIXELFLUX_WAYLAND":
 		return true
 	}
-	return strings.HasPrefix(k, "SELKIES_") || strings.HasPrefix(k, "HARDEN_") || strings.HasPrefix(k, "WEBTOPUI_")
+	return strings.HasPrefix(k, "SELKIES_") || strings.HasPrefix(k, "HARDEN_") || strings.HasPrefix(k, "WEBTOPUI_") ||
+		strings.HasPrefix(k, "PIXELFLUX_")
 }
 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -585,6 +694,14 @@ func (m *Manager) containerEnv(ctx context.Context, sess *store.Session, ws *sto
 	env["PASSWORD"] = secret
 	env["TITLE"] = ws.Name
 	env["START_DOCKER"] = "false"
+	if ws.DockerInDocker && ws.Runtime == runtime.SysboxRuntime {
+		env["START_DOCKER"] = "true"
+	}
+	// The computer-use API serves recording and screenshots to the manager.
+	env["PIXELFLUX_CU_TOKEN"] = m.cuToken(sess.ID)
+	if sess.Recording {
+		env["PIXELFLUX_RECORD_DIR"] = RecordDir
+	}
 	env["WEBTOPUI_USER"] = user.Username
 	env["SELKIES_MASTER_TOKEN"] = master
 	env["SELKIES_ALLOWED_ORIGINS"] = m.cfg.SessionOrigin(sess.ID)
@@ -714,4 +831,10 @@ func (m *Manager) TerminateUserSessions(ctx context.Context, userID string, a Ac
 		}
 	}
 	return errors.New("timed out waiting for the user's sessions to end")
+}
+
+// SystemEvent records a session event raised by another component (the
+// egress proxy's blocked requests, …).
+func (m *Manager) SystemEvent(sessionID, typ string, data map[string]any) {
+	m.event(sessionID, typ, System, data)
 }

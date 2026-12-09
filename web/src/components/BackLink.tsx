@@ -13,6 +13,9 @@ export function BackLink({
     | '/admin/roles'
     | '/admin/auth-providers'
     | '/admin/sessions'
+    | '/admin/recordings'
+    | '/admin/network/web-filters'
+    | '/admin/network/gateways'
     | '/';
   children: ReactNode;
 }) {

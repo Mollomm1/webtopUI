@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 /** Admin sections the signed-in user may open. */
 export function useAdminSections(): AdminSection[] {
   const can = useCan();
-  return ADMIN_SECTIONS.filter((s) => can(s.permission));
+  return ADMIN_SECTIONS.filter((s) => can(s.permission) || !!s.readPermissions?.some(can));
 }
 
 function NoAccess({ title, text }: { title: string; text: string }) {

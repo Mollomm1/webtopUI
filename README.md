@@ -8,9 +8,8 @@ other LinuxServer Selkies-based images: a dashboard of desktops and apps,
 per-session isolated containers, group policies (clipboard, file transfer,
 printing, …), SSO, sharing, recording, and multi-host scaling.
 
-**Status: v0.2 (teams).** Phases 1 and 2 of the [roadmap](ROADMAP.md) are
-implemented. Recording, DLP hardening and multi-host scaling come in later
-phases.
+**Status: v0.4 (security & compliance).** Phases 1 to 3 of the
+[roadmap](ROADMAP.md) are implemented. Multi-host scaling comes next.
 
 ## What it does
 
@@ -34,6 +33,8 @@ phases.
   - Volume and file mappings with `{username}` / `{attr:…}` templates.
   - Optional GPU acceleration (Intel/AMD render node or NVIDIA), with or
     without forced Wayland.
+  - Optional sandboxed runtimes (gVisor) and Docker in Docker (Sysbox).
+  - Create an image (and a workspace) from a configured session.
 - **Sessions.**
   - Launch, open embedded or in a new tab, resume from any device.
   - Stop/start, pause/resume, delete.
@@ -43,7 +44,9 @@ phases.
     without sign-in), expiring and revocable at once. Admins can shadow or
     take over, and that is audited.
   - Session history with an event timeline; persistent profiles (enforced or
-    opt-in, resettable).
+    opt-in, resettable); live thumbnails on the dashboard.
+  - **Usage limits**: hours per day, week, month or in total, per user or
+    as a shared group pool.
 - **Isolation.**
   - Each session gets its own container, its own private network and, by
     default, its own browser origin (`<session>.webtop.example.lan`).
@@ -55,6 +58,19 @@ phases.
   - audio, microphone, webcam, gamepad;
   - sudo, desktop hardening, kiosk;
   - sharing, streaming caps, watermark (user, IP, time) and internet access.
+- **Security and compliance.**
+  - **Web filtering**: allow and deny lists, deny by default, categories
+    from open blocklists, safe search, a TLS bypass list. It is enforced by
+    browser policies, a filtering proxy and DNS.
+  - **Egress gateways**: a session's traffic leaves through a WireGuard or
+    OpenVPN tunnel (gluetun) or an upstream proxy, assigned to groups or
+    picked at launch.
+  - **Session recording** to the data volume or S3-compatible storage, with
+    path templates, retention, tamper detection, and audited playback and
+    download.
+  - **SIEM forwarding** of the audit stream to syslog (RFC 5424), Splunk HEC
+    or HTTP webhooks.
+  - Usage and concurrency reports with CSV export; Prometheus `/metrics`.
 - **Platform.** REST API (OpenAPI 3.1, built-in reference), audit log
   (including clipboard and file-transfer events reported by desktops), admin
   dashboard, branding, installable PWA.
@@ -65,9 +81,10 @@ phases.
 
 - [Install](docs/install.md) · [Configuration](docs/configuration.md) · [Upgrade](docs/upgrade.md)
 - [Single sign-on](docs/sso.md) · [REST API](docs/api.md)
-- [Testing](docs/testing.md) and exit-criteria results for Phases 1 and 2
+- [Testing](docs/testing.md) and exit-criteria results for Phases 1 to 3
 - [Plan & Kasm feature-parity matrix](docs/PLAN.md) · [Roadmap](ROADMAP.md)
 - [Architecture decisions](docs/adr/README.md) · [Spike results](docs/spikes/README.md)
+- [Threat model](docs/security/threat-model.md) · [Gateway review](docs/security/gateway-review.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Quick start

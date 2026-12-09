@@ -1,3 +1,5 @@
+import type { RecordingStatus } from './types';
+
 export interface HistoryParams {
   limit: number;
   offset: number;
@@ -8,6 +10,22 @@ export interface AuditFilters {
   action?: string;
   actor?: string;
   target?: string;
+}
+
+export interface RecordingFilters {
+  limit: number;
+  offset: number;
+  q?: string;
+  user_id?: string;
+  session_id?: string;
+  status?: RecordingStatus;
+  from?: string;
+  to?: string;
+}
+
+export interface ReportPeriod {
+  from: string;
+  to: string;
 }
 
 export const qk = {
@@ -22,6 +40,7 @@ export const qk = {
   profiles: ['profiles'] as const,
   account: {
     mfa: ['account', 'mfa'] as const,
+    usage: ['account', 'usage'] as const,
   },
   admin: {
     all: ['admin'] as const,
@@ -47,5 +66,21 @@ export const qk = {
     mappings: ['admin', 'mappings'] as const,
     audit: (f: AuditFilters) => ['admin', 'audit', f] as const,
     stats: (days: number) => ['admin', 'stats', days] as const,
+    userUsage: (id: string) => ['admin', 'users', id, 'usage'] as const,
+    dockerRuntimes: ['admin', 'docker-runtimes'] as const,
+    imageJob: (id: string) => ['admin', 'image-jobs', id] as const,
+    webFilters: ['admin', 'web-filters'] as const,
+    webFilter: (id: string) => ['admin', 'web-filters', id] as const,
+    webCategories: ['admin', 'web-categories'] as const,
+    webCategory: (name: string, q: string, limit: number) => ['admin', 'web-categories', name, q, limit] as const,
+    egressGateways: ['admin', 'egress-gateways'] as const,
+    egressGateway: (id: string) => ['admin', 'egress-gateways', id] as const,
+    recordings: ['admin', 'recordings'] as const,
+    recordingList: (f: RecordingFilters) => ['admin', 'recordings', 'list', f] as const,
+    recording: (id: string) => ['admin', 'recordings', 'detail', id] as const,
+    recordingStorage: ['admin', 'recording-storage'] as const,
+    siemSinks: ['admin', 'siem-sinks'] as const,
+    usageReport: (p: ReportPeriod & { group_by: string }) => ['admin', 'reports', 'usage', p] as const,
+    concurrencyReport: (p: ReportPeriod & { bucket: string }) => ['admin', 'reports', 'concurrency', p] as const,
   },
 };

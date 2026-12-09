@@ -45,13 +45,16 @@ WEBTOPUI_E2E_PASSWORD='<admin password>' npx playwright test
 The suite changes the workspace's clipboard policy, sets its profile mode to
 *enforced* for one test (and back afterwards), deletes the admin's sessions
 before it starts, and creates (then deletes) temporary users, a temporary
-group that allows sharing, and an API key, which it revokes. **Do not point
+group that allows sharing, and an API key, which it revokes. `security.spec.ts`
+also creates (then deletes) a web filter, a category, a group, a proxy gateway
+and a log sink, and runs the storage test of the recording settings. **Do not point
 it at a production install.**
 
 | File | Covers |
 |---|---|
 | `tests/session.spec.ts` | Phase 1 exit criterion: install, launch, stream, policy lock, resume from a second device, delete; isolation between users; one session per persistent profile |
 | `tests/teams.spec.ts` | Phase 2: sharing with a second user and a guest link, then revocation (including the desktops' audit events); TOTP, security key (Chromium virtual authenticator) and recovery-code sign-in; an API key launching, opening and destroying a session for a user; idle disconnect (takes about 1.5 min) |
+| `tests/security.spec.ts` | Phase 3 console: a deny-by-default web filter with a custom category, its URL test and a group applying it; a proxy egress gateway and its check; a log forwarding sink; reports and CSV export; recordings and their storage test. Everything it creates is deleted afterwards |
 | `tests/load.spec.ts` | The load test below (skipped unless `WEBTOPUI_E2E_LOAD` is set) |
 
 `teams.spec.ts` needs the workspace that `session.spec.ts` installs; run the

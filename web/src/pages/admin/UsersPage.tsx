@@ -1,4 +1,4 @@
-import { KeyRound, LockOpen, Pencil, Search, ShieldOff, Trash2, UserPlus } from 'lucide-react';
+import { Hourglass, KeyRound, LockOpen, Pencil, Search, ShieldOff, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { useDeleteUser, useGroups, useResetUserMfa, useUnlockUser, useUsers } from '@/api/admin';
 import type { User } from '@/api/types';
@@ -14,7 +14,7 @@ import { useAuth, useCan } from '@/lib/auth';
 import { toast } from '@/lib/toast';
 import { useNow } from '@/lib/useNow';
 import { formatDateTime, formatRelative, matchesSearch } from '@/lib/utils';
-import { CreateUserDialog, EditUserDialog, ResetPasswordDialog } from './UserDialogs';
+import { CreateUserDialog, EditUserDialog, ResetPasswordDialog, UserUsageDialog } from './UserDialogs';
 
 function UserStatus({ user }: { user: User }) {
   const badges = [];
@@ -62,6 +62,90 @@ function MfaCell({ user }: { user: User }) {
   );
 }
 
+/** Edit, password, 2FA, unlock and delete buttons of a user row (users.manage). */
+function UserManageActions({
+  user,
+  isSelf,
+  unlocking,
+  onUnlock,
+  onEdit,
+  onResetPassword,
+  onResetMfa,
+  onDelete,
+}: {
+  user: User;
+  isSelf: boolean;
+  unlocking: boolean;
+  onUnlock: () => void;
+  onEdit: () => void;
+  onResetPassword: () => void;
+  onResetMfa: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <>
+      {user.locked && (
+        <Button
+          size="sm"
+          variant="outline"
+          loading={unlocking}
+          onClick={onUnlock}
+          data-testid="user-unlock"
+        >
+          {!unlocking && <LockOpen aria-hidden />}
+          Unlock
+        </Button>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        onClick={onEdit}
+        title="Edit"
+        aria-label={`Edit ${user.username}`}
+        data-testid="user-edit"
+      >
+        <Pencil />
+      </Button>
+      {user.realm === 'local' && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          onClick={onResetPassword}
+          title="Reset password"
+          aria-label={`Reset password of ${user.username}`}
+          data-testid="user-reset-password"
+        >
+          <KeyRound />
+        </Button>
+      )}
+      {(user.mfa.totp || user.mfa.webauthn > 0) && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          onClick={onResetMfa}
+          title="Reset 2FA"
+          aria-label={`Reset two-factor authentication of ${user.username}`}
+          data-testid="user-reset-mfa"
+        >
+          <ShieldOff />
+        </Button>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+        disabled={isSelf}
+        onClick={onDelete}
+        title={isSelf ? 'You cannot delete yourself' : 'Delete'}
+        aria-label={`Delete ${user.username}`}
+        data-testid="user-delete"
+      >
+        <Trash2 />
+      </Button>
+    </>
+  );
+}
+
 export function UsersPage() {
   const users = useUsers();
   const groups = useGroups();
@@ -77,6 +161,7 @@ export function UsersPage() {
   const [editing, setEditing] = useState<User | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
+  const [usageOf, setUsageOf] = useState<User | null>(null);
 
   const groupList = groups.data ?? [];
   const groupName = new Map(groupList.map((g) => [g.id, g.name]));
@@ -120,7 +205,7 @@ export function UsersPage() {
             <TableHead>2FA</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Last login</TableHead>
-            {canManage && <TableHead className="text-right">Actions</TableHead>}
+            <TableHead className="text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -165,72 +250,32 @@ export function UsersPage() {
                 <TableCell className="whitespace-nowrap" title={formatDateTime(u.last_login_at)}>
                   {u.last_login_at ? formatRelative(u.last_login_at, now) : <span className="text-muted-foreground">Never</span>}
                 </TableCell>
-                {canManage && (
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      {u.locked && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          loading={unlock.isPending && unlock.variables === u.id}
-                          onClick={() =>
-                            unlock.mutate(u.id, { onSuccess: () => toast.success(`${u.username} unlocked.`) })
-                          }
-                          data-testid="user-unlock"
-                        >
-                          {!(unlock.isPending && unlock.variables === u.id) && <LockOpen aria-hidden />}
-                          Unlock
-                        </Button>
-                      )}
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => setEditing(u)}
-                        title="Edit"
-                        aria-label={`Edit ${u.username}`}
-                        data-testid="user-edit"
-                      >
-                        <Pencil />
-                      </Button>
-                      {u.realm === 'local' && (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          onClick={() => setResetting(u)}
-                          title="Reset password"
-                          aria-label={`Reset password of ${u.username}`}
-                          data-testid="user-reset-password"
-                        >
-                          <KeyRound />
-                        </Button>
-                      )}
-                      {(u.mfa.totp || u.mfa.webauthn > 0) && (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          onClick={() => setResettingMfa(u)}
-                          title="Reset 2FA"
-                          aria-label={`Reset two-factor authentication of ${u.username}`}
-                          data-testid="user-reset-mfa"
-                        >
-                          <ShieldOff />
-                        </Button>
-                      )}
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={isSelf}
-                        onClick={() => setDeleting(u)}
-                        title={isSelf ? 'You cannot delete yourself' : 'Delete'}
-                        aria-label={`Delete ${u.username}`}
-                        data-testid="user-delete"
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  </TableCell>
-                )}
+                <TableCell>
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      onClick={() => setUsageOf(u)}
+                      title="Usage"
+                      aria-label={`Usage of ${u.username}`}
+                      data-testid="user-usage"
+                    >
+                      <Hourglass />
+                    </Button>
+                    {canManage && (
+                      <UserManageActions
+                        user={u}
+                        isSelf={isSelf}
+                        unlocking={unlock.isPending && unlock.variables === u.id}
+                        onUnlock={() => unlock.mutate(u.id, { onSuccess: () => toast.success(`${u.username} unlocked.`) })}
+                        onEdit={() => setEditing(u)}
+                        onResetPassword={() => setResetting(u)}
+                        onResetMfa={() => setResettingMfa(u)}
+                        onDelete={() => setDeleting(u)}
+                      />
+                    )}
+                  </div>
+                </TableCell>
               </TableRow>
             );
           })}
@@ -245,6 +290,7 @@ export function UsersPage() {
         isSelf={editing?.id === me.user.id}
       />
       <ResetPasswordDialog user={resetting} onOpenChange={(o) => !o && setResetting(null)} />
+      <UserUsageDialog user={usageOf} onOpenChange={(o) => !o && setUsageOf(null)} />
       <ConfirmDialog
         open={!!resettingMfa}
         onOpenChange={(o) => !o && setResettingMfa(null)}

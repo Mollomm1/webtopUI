@@ -47,10 +47,16 @@ Out of scope, or known and documented:
 - **The manager is root-equivalent on its host.** It holds the Docker socket,
   so administrators and anyone with access to the host or `.env` are trusted.
 - **Path routing has reduced isolation.** A user who can modify the desktop's
-  web client (for example with sudo) can act on the dashboard origin. This is
+  web client (for example with sudo) can act on the dashboard origin. That
+  includes acting as an administrator who shadows the session. This is
   documented and warned about in the admin console. Use subdomain routing.
-- **Sessions are not egress-filtered yet.** They can reach the network like any
-  container. Filtering is planned for v0.4.
+- **Sessions without a web filter or egress gateway are not egress-filtered.**
+  They can reach the network like any container, unless their workspace
+  turns internet access off.
+- **Recording runs inside the session.** A desktop user who finds the
+  recorder's token can stop it. The manager notices within 30 seconds,
+  audits it, and restarts the recorder or pauses the session. See the
+  [threat model](docs/security/threat-model.md).
 - **Vulnerabilities in Selkies or the LinuxServer images** belong with those
   projects. Tell us as well if webtopUI's configuration makes one worse or
   could work around it.
@@ -65,6 +71,16 @@ and these ADRs:
 - [0007 Policy resolution and enforcement](docs/adr/0007-policy-resolution-and-enforcement.md)
 - [0010 TLS modes](docs/adr/0010-tls-modes.md)
 - [0012 GPU acceleration](docs/adr/0012-gpu-acceleration.md)
+- [0014 Sharing through Selkies secure mode](docs/adr/0014-sharing-through-selkies-secure-mode.md)
+- [0018 Web filtering](docs/adr/0018-egress-proxy-and-web-filtering.md),
+  [0019 Egress gateways](docs/adr/0019-egress-gateways.md),
+  [0020 Session recording](docs/adr/0020-session-recording.md),
+  [0021 SIEM forwarding](docs/adr/0021-siem-forwarding.md),
+  [0023 Sandboxed runtimes](docs/adr/0023-sandboxed-runtimes-and-commit.md)
+
+The [threat model](docs/security/threat-model.md) lists assets, attackers and
+residual risks. The [gateway review](docs/security/gateway-review.md)
+records the v0.4 internal review of the session gateway.
 
 Operator guidance is in [docs/install.md](docs/install.md#security-model-in-one-page).
 

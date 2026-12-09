@@ -69,6 +69,8 @@ export function useCreateSession() {
       void qc.invalidateQueries({ queryKey: qk.sessions, exact: true });
       void qc.invalidateQueries({ queryKey: qk.catalog });
     },
+    // A launch refused for a used-up limit means the meter is stale.
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.account.usage }),
     meta: { silent: true },
   });
 }
@@ -120,6 +122,7 @@ export interface LaunchExtras {
   launch_values?: Record<string, string>;
   network?: string;
   persistent_profile?: boolean;
+  egress_gateway_id?: string;
 }
 
 export function launchRequest(workspaceId: string, extras: LaunchExtras = {}): CreateSessionRequest {

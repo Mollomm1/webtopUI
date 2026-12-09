@@ -23,6 +23,7 @@ import { BannerAlert } from '@/components/BannerAlert';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { ExpiresIn } from '@/components/ExpiresIn';
+import { RecordedBadge } from '@/components/SessionBadges';
 import { SessionStateBadge } from '@/components/SessionStateBadge';
 import { ShareDialog } from '@/components/ShareDialog';
 import { WorkspaceThumb } from '@/components/WorkspaceThumb';
@@ -222,6 +223,7 @@ export function SessionViewPage() {
             View only
           </Badge>
         )}
+        {s?.recording_notice && <RecordedBadge />}
         {s?.expires_at && ready && isOwner && <ExpiresIn at={s.expires_at} className="hidden md:inline-flex" />}
         <div className="ml-auto flex items-center gap-1">
           <Button

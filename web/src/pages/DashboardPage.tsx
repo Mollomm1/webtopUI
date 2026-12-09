@@ -9,6 +9,7 @@ import { LaunchOptionsDialog, needsLaunchOptions } from '@/components/LaunchOpti
 import { SessionCard, SharedSessionCard } from '@/components/SessionCard';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { MyUsageCard } from '@/components/UsageLimits';
 import { useAuth } from '@/lib/auth';
 import { cn, collectCategories, matchesSearch } from '@/lib/utils';
 
@@ -178,9 +179,12 @@ export function DashboardPage() {
   const { user } = useAuth().me;
   return (
     <div className="flex flex-col gap-10">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user.display_name || user.username}</h1>
-        <p className="text-sm text-muted-foreground">Launch a desktop or app, or resume one of your sessions.</p>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user.display_name || user.username}</h1>
+          <p className="text-sm text-muted-foreground">Launch a desktop or app, or resume one of your sessions.</p>
+        </div>
+        <MyUsageCard className="lg:w-96" />
       </div>
       <MySessions />
       <SharedWithMe />

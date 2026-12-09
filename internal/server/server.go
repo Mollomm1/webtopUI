@@ -74,6 +74,7 @@ func New(cfg *config.Config, a *api.API, gw *gateway.Gateway, st *store.Store, s
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	s.mux.HandleFunc("GET /readyz", s.readyz)
+	s.mux.HandleFunc("GET /metrics", s.api.Metrics())
 	s.mux.HandleFunc("GET /ca.crt", s.caCert)
 	s.mux.HandleFunc("GET /manifest.webmanifest", s.manifest)
 	if cfg.Routing.Mode == config.RoutingPath {

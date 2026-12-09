@@ -8,6 +8,9 @@
 | End-to-end | `make e2e` | A running stack, Chromium | Browser tests through the real gateway: the Phase 1 flow, sharing and revocation, second factors, API-key launches, idle disconnect; see [e2e/README.md](../e2e/README.md) |
 | Load | `scripts/load-test.sh [sessions] [hold-s]` | A running stack | N sessions launched at once, all streamed, held, re-checked |
 | Exposure | `sudo scripts/check-exposure.sh` | 2+ running sessions | No session port reachable from the host, the LAN, another Docker network or another session |
+| Database | `WEBTOPUI_TEST_DATABASE_URL=… go test -tags integration ./internal/store/ ./internal/siem/ ./internal/api/` | A throwaway PostgreSQL | Usage spans and limits, reports (all groupings, time zones), the recordings table, metrics, SIEM delivery against local receivers, egress gateway store and API |
+| S3 | `WEBTOPUI_TEST_S3_*=… go test -tags integration ./internal/objstore/` | An S3-compatible store | SigV4 uploads (single and multipart), ranged reads, deletes (checked with SeaweedFS and `rclone serve s3`) |
+| VPN egress | `test/egress-vpn/run.sh` | Docker, `/dev/net/tun` | A WireGuard server and a far-side echo server only reachable through it; gluetun gateways through the supervisor, kill switch, adoption, recreation |
 
 ## Phase 1 exit criteria
 
@@ -245,6 +248,218 @@ Scripted checks with keys:
   suggests for ACME HTTP-01. It moved to `:8082`, and the config refuses
   duplicate ports.
 
+## Phase 3 exit criteria
+
+Measured on 2026-12-09 on the same reference host: Docker Engine 29.1.3,
+`lscr.io/linuxserver/webtop:ubuntu-xfce` (Selkies 2.3). A separate compose
+project (`webtopui-p3test`, image `0.4.0-p3test`, path routing, self-signed
+CA, instance `p3test`, session pool `10.217.0.0/16`) ran next to an
+unrelated install without touching it.
+
+### 1. A recorded session is downloadable and audited
+
+A workspace with `recording` on (retention 30 days, notice on), assigned to
+a group:
+
+- **Launch**: `recording.started` (segment 1) came before `ready`, 3.4 s
+  after launch. The recorder wrote
+  `/var/lib/webtopui/recordings/<id>.mp4` inside the container as the
+  desktop user.
+- **Tampering**: as the desktop user, inside the session, the recorder was
+  stopped with the token from the Selkies environment (`curl -X POST
+  …/record_stop`). Within 4 s the watchdog did three things:
+  - recorded `recording.interrupted`, both as a session event and in the
+    audit log (actor `system`);
+  - saved segment 1;
+  - started segment 2.
+- **End**: the session was deleted. Both segments were copied out and
+  stored as `2026/12/09/admin/<session>-001.mp4` and `-002.mp4` on the data
+  volume (default path template), with `expires_at` 30 days out.
+- **Download**:
+  - `POST /admin/recordings/{id}/download` returned a one-hour link, and the
+    `GET` that followed returned 200 with `video/mp4`,
+    `Content-Disposition: attachment`, the sandbox CSP and `nosniff`.
+  - Its SHA-256 matched the stored file.
+  - The same link without the login answered 401. A ranged `GET` of the
+    play link answered 206.
+- **Audit**: `recording.download` and `recording.play` were in the audit
+  log, with the session, owner, workspace and segment.
+- **Content**: `ffprobe` read both files as H.264 1920×1080 (28 and 7
+  frames: capture is damage-driven). Extracted frames showed the desktop. A
+  later session's segment (4.3 MB, 4 min 22 s) showed a terminal window
+  printing text.
+- **Restart**: the manager was recreated while a recorded session was
+  running. The watchdog adopted the open segment, and the segment was closed
+  and stored when the session stopped.
+
+### 2. A filtered browser blocks a deny-listed and a categorized domain
+
+- **Categories**: the UT1 import, limited to `gambling` and `phishing`, took
+  13 s and stored 345,055 domains. `bet365.com` and `pokerstars.com` were in
+  `gambling`.
+- **Filter**: a filter was created with default *allow*, deny list
+  `example.com`, categories `gambling` and `phishing`, SafeSearch, TLS
+  inspection and a custom block message, then assigned to the staff group.
+  The console's URL test answered:
+
+  | URL | Decision |
+  |---|---|
+  | `www.example.com` | deny (`deny_list`, `example.com`) |
+  | `www.bet365.com` | deny (`category`, `gambling`) |
+  | `pokerstars.com` | deny (`category`, `gambling`) |
+  | `www.wikipedia.org` | allow (`default`) |
+
+- **Session set-up**: a staff member's session was ready with
+  `web_filtered: true`. It had:
+  - an `--internal` network (a `/28` from the pool);
+  - `HTTP(S)_PROXY` set to the manager on that network, port 3128;
+  - the Chromium managed policy and the inspection CA.
+- **Inside the session, with curl** (as the desktop user):
+
+  | Request | Result |
+  |---|---|
+  | `https://www.example.com/` | 403, the block page with the custom message |
+  | `https://www.bet365.com/` | 403, the block page, "category gambling" |
+  | `https://pokerstars.com/` | 403, the block page, "category gambling" |
+  | `http://example.com/` (plain HTTP) | 403, the block page |
+  | `https://www.wikipedia.org/` | 200 |
+  | `https://www.wikipedia.org/` without the proxy | could not connect |
+
+  The manager's DNS gave no address for `www.bet365.com` or `example.com`,
+  and resolved `www.wikipedia.org`.
+- **Inside the session, in Chromium** (screenshots of the desktop):
+  - `https://www.bet365.com/` showed webtopUI's block page: "The web filter
+    of this session does not allow www.bet365.com", the custom message and
+    "Reason: the site is in the blocked category gambling". The block page
+    was served over HTTPS with the inspection CA, and Chromium trusted it.
+  - `https://www.example.com/` showed Chromium's own "This page is blocked.
+    Your organization doesn't allow you to view this site", from the
+    `URLBlocklist` policy written from the deny list.
+  - `https://www.wikipedia.org/` loaded normally through TLS inspection.
+- **Events**: the session had one `web.blocked` event per blocked request,
+  with the host, URL, reason, rule and the domain's categories
+  (`www.bet365.com` is in both `gambling` and `phishing`).
+
+### 3. All session traffic for a group exits through a VPN gateway
+
+This used `test/egress-vpn/run.sh up`, which provides:
+
+- a WireGuard server that answers UDP on the host;
+- an echo server on a far-side network (`198.18.77.0/24`), reachable only
+  through the tunnel, that answers with the client address it sees. Through
+  the tunnel, that must be the WireGuard server's far-side address
+  `198.18.77.3`.
+
+The test stack had `allowed_networks: 198.18.77.0/24`, so that the proxy may
+open the far-side range at all.
+
+- **Gateway**: the harness's configuration was added as a gluetun gateway
+  (custom WireGuard provider, private and preshared keys as secrets). It was
+  `healthy` about 8 s later, with a public IP.
+- **Group**: a `vpn-team` group was created with one member, the workspace,
+  and `egress_gateway` set to this gateway. The member's catalog showed the
+  gateway as the workspace's egress default. The session was ready with
+  `egress_gateway: "p3test VPN"` on an `--internal` network with the proxy
+  set.
+- **Traffic**:
+
+  | From | Request | Result |
+  |---|---|---|
+  | `vpn-team` session | echo server | `198.18.77.3`, through the tunnel |
+  | `vpn-team` session | `https://www.wikipedia.org/` | 200 |
+  | `vpn-team` session | echo server without the proxy | could not connect |
+  | staff session (no gateway) | echo server | 504: direct egress has no route to the far side |
+
+- **Kill switch**: the WireGuard server's UDP port was dropped with
+  `iptables`.
+  - The `vpn-team` session's requests failed with "The egress gateway is not
+    available" (502 after 15 s for the echo server; the HTTPS tunnel was
+    refused with the same page after 10 s). Nothing went out directly.
+  - After the rule was removed, the echo server answered `198.18.77.3`
+    again within 10 s.
+- **Restart**: the manager was recreated with the gateway running. It
+  adopted the gluetun container (same creation time) instead of recreating
+  it, and the session's traffic went through the tunnel again.
+- **What the proxy refuses** (from a filtered session):
+  - the database container: 403, "blocked network", because the manager's
+    own Docker networks are blocked;
+  - another session's address: 403, "blocked network";
+  - `169.254.169.254`: 403, "link-local".
+
+### Other Phase 3 checks
+
+- **Gateway (G1, [review](security/gateway-review.md))**: with a valid desk
+  cookie and the session's real computer-use token, these paths all
+  answered 403 and the recorder kept running:
+  - `record_status`, `record_stop`, `computer-use` and `api/recording`;
+  - `%72ecord_status`, `Record_Status` and `record_status;a`;
+  - `x/../record_stop` and `api//computer-use`, after ServeMux's
+    clean-path redirect.
+
+  The desktop page answered 200. `FuzzManagerOnlyPath` ran 230,000
+  inputs with no failures.
+- **Thumbnails**: `GET /sessions/{id}/thumbnail` returned a 480×270 JPEG of
+  the live desktop, showing a terminal window opened a few seconds earlier.
+- **Usage limits**: the staff group was set to `usage_hours_day: 1` with
+  scope `group`, and a running session's span was backdated by two hours.
+  - `GET /account/usage` showed 7,403 s used, with the reset at
+    the next midnight in Europe/Paris.
+  - Within a minute the enforcer recorded `usage_limit` and stopped the
+    session (`stopping`, reason `usage_limit`). Its recording segment was
+    closed and stored.
+  - `POST /sessions/{id}/start` and a new launch both answered
+    `403 usage_limit`: "group staff's day usage limit of 1 hour is used up;
+    it resets 2026-12-10 00:00 CET".
+- **Reports**: usage grouped by user, workspace, image, group and day gave
+  the same total (7,545 s, 2 sessions). The CSV export worked. Concurrency
+  per hour showed a peak of 2.
+- **`/metrics`** answered 401 without the token. With it, the expected
+  series came back: sessions by state, sessions created, running seconds,
+  recordings by status and stored bytes.
+- **Create image from session**: a stopped session was committed and
+  pushed to a local registry (`localhost:5055/p3test/golden:v1`) with
+  *create workspace*. The job went committing → cleaning → pushing → done in
+  44 s.
+  - The image keeps the source image's environment. Every session variable
+    (`PASSWORD`, `CUSTOM_USER`, `PIXELFLUX_CU_TOKEN`, `SELKIES_MASTER_TOKEN`,
+    `SELKIES_AUDIT_WEBHOOK_TOKEN`, …) is present but empty, and the
+    `webtopui.*` labels are empty.
+  - The recording directory, the browser policy files and the CA
+    certificates are gone.
+  - The new workspace *Golden XFCE* is disabled and pinned to the image's
+    digest.
+- **E2E**: `e2e/tests/security.spec.ts` ran against the test stack: 5
+  passed. It covers:
+  - a deny-by-default filter, its URL test and assigning it to a group;
+  - a proxy gateway with its check;
+  - a log forwarding sink;
+  - reports and their CSV export;
+  - recordings and their storage test.
+
+### Bugs these runs caught
+
+- **Group usage pools with no time counted from 1970.** A pool with no
+  spans produced a row of nulls in the left join, and
+  `greatest(null, from)` turned that into `now() - from`. Every group limit
+  was therefore "used up" before anyone had started a session. Fixed with a
+  `filter`; the store integration test covers empty pools.
+- **Limits did not reach running sessions.** The enforcer read the policy
+  frozen at launch, so a limit set afterwards never stopped a session that
+  was already running. Limits now come from the current settings
+  ([ADR 0022](adr/0022-usage-accounting-and-limits.md)).
+- **The compose file stopped the manager.** `WEBTOPUI_GLUETUN_IMAGE`
+  defaulted to an empty string in compose, which the configuration
+  rejected. An empty value now means the default.
+- **Open segments after a restart** stayed `recording` forever when the
+  recorder could not be adopted. They are now saved before a new segment
+  starts.
+- **Special-use ranges were refused even when allowed.** `198.18.0.0/15`
+  (benchmarking), `192.0.0.0/24` and `2001:db8::/32` were classed as
+  reserved, so the proxy refused the VPN echo server even with
+  `allowed_networks` naming it. Labs and some VPNs use these ranges. They
+  are now refused by default but can be opened by an allowed network, like
+  private ranges. `240.0.0.0/4` and the other reserved ranges stay refused.
+
 ## Bugs the Phase 1 runs caught
 
 - **Two sessions sharing one persistent profile.** In an earlier load run,
@@ -328,6 +543,14 @@ with the manager running on the host in path routing and
 - NVIDIA GPUs with a real driver and toolkit, and VA-API encoding on a
   physical Intel/AMD GPU. The test host only has a virtual GPU without video
   encoding.
+- The gVisor (`runsc`) and Sysbox runtimes. The test host has only `runc`;
+  the launch path, the console warnings and the runtime check are covered by
+  unit tests, not by sessions running under either runtime.
+- Log forwarding to a real Splunk or syslog server. The forwarder's
+  integration test delivers to local syslog, HEC and HTTP receivers it
+  starts itself.
+- OpenVPN gateways and commercial VPN providers. Egress gateways were tested
+  with gluetun's custom WireGuard provider against the local harness.
 - E2E and integration tests in CI. They need a Docker host and multi-GB images,
   so they run manually or on a self-hosted runner (`workflow_dispatch` in
   `.github/workflows/ci.yml`).

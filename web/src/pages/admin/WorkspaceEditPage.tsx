@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   useCreateWorkspace,
+  useDockerRuntimes,
   useGroups,
   usePolicyDefinitions,
   useSystemSettings,
@@ -14,6 +15,7 @@ import { fieldError } from '@/api/errors';
 import type {
   BannerLevel,
   CompatWarning,
+  DockerRuntime,
   GPUKind,
   ImageFamily,
   NetworkChoice,
@@ -84,7 +86,9 @@ function CompatWarnings({ workspace }: { workspace: Workspace }) {
   const defs = usePolicyDefinitions();
   if (!workspace.compat_warnings.length) return null;
   const label = (key: string) =>
-    key === '*' ? 'Image' : (GRAPHICS_WARNING_LABELS[key] ?? defs.data?.find((d) => d.key === key)?.label ?? key);
+    key === '*'
+      ? 'Image'
+      : (GRAPHICS_WARNING_LABELS[key] ?? RUNTIME_WARNING_LABELS[key] ?? defs.data?.find((d) => d.key === key)?.label ?? key);
   return (
     <div className="mb-6 flex flex-col gap-2" data-testid="compat-warnings">
       {workspace.compat_warnings.map((w) => (
@@ -96,6 +100,11 @@ function CompatWarnings({ workspace }: { workspace: Workspace }) {
     </div>
   );
 }
+
+const RUNTIME_WARNING_LABELS: Record<string, string> = {
+  runtime: 'Runtime',
+  docker_in_docker: 'Docker inside the session',
+};
 
 const NUMBER_FIELDS = [
   { key: 'cpu_cores', label: 'CPU cores', hint: '0 = unlimited', min: 0, max: 256, step: 0.25 },
@@ -150,6 +159,9 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
   const [gpu, setGpu] = useState<GPUKind>(workspace?.gpu ?? 'none');
   const [gpuDevice, setGpuDevice] = useState(workspace?.gpu_device ?? '');
   const [forceWayland, setForceWayland] = useState(workspace?.force_wayland ?? false);
+  const [runtime, setRuntime] = useState(workspace?.runtime ?? '');
+  const [dockerInDocker, setDockerInDocker] = useState(workspace?.docker_in_docker ?? false);
+  const runtimes = useDockerRuntimes(kind === 'container');
   const [enabled, setEnabled] = useState(workspace?.enabled ?? true);
   const [hidden, setHidden] = useState(workspace?.hidden ?? false);
   const [bannerText, setBannerText] = useState(workspace?.banner?.text ?? '');
@@ -203,6 +215,8 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
         gpu,
         gpu_device: gpu === 'none' ? '' : gpuDevice.trim(),
         force_wayland: forceWayland,
+        runtime,
+        docker_in_docker: dockerInDocker,
         exec_hooks: hooksToApi(hooks),
         launch_form: launchFormToApi(launchForm),
         run_override: runOverrideToApi(runOverride),
@@ -409,6 +423,20 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
               forceWayland={forceWayland}
               onForceWayland={setForceWayland}
               errors={{ gpu: fieldError(err, 'gpu'), gpuDevice: fieldError(err, 'gpu_device') }}
+              warnings={workspace?.compat_warnings}
+            />
+
+            <RuntimeCard
+              runtimes={runtimes.data}
+              loadError={runtimes.error}
+              runtime={runtime}
+              onRuntime={(r, supportsDind) => {
+                setRuntime(r);
+                if (!supportsDind) setDockerInDocker(false);
+              }}
+              dockerInDocker={dockerInDocker}
+              onDockerInDocker={setDockerInDocker}
+              errors={{ runtime: fieldError(err, 'runtime'), dind: fieldError(err, 'docker_in_docker') }}
               warnings={workspace?.compat_warnings}
             />
           </>
@@ -633,6 +661,94 @@ function GraphicsCard({
           </SwitchField>
           <InlineWarnings messages={waylandWarnings} />
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RuntimeCard({
+  runtimes,
+  loadError,
+  runtime,
+  onRuntime,
+  dockerInDocker,
+  onDockerInDocker,
+  errors,
+  warnings = [],
+}: {
+  runtimes: DockerRuntime[] | undefined;
+  loadError: unknown;
+  runtime: string;
+  onRuntime: (runtime: string, supportsDockerInDocker: boolean) => void;
+  dockerInDocker: boolean;
+  onDockerInDocker: (on: boolean) => void;
+  errors: { runtime?: string; dind?: string };
+  warnings?: CompatWarning[];
+}) {
+  const list = runtimes ?? [];
+  const current = list.find((r) => r.name === runtime);
+  const dindAllowed = !!current?.docker_in_docker;
+  const runtimeWarnings = warnings.filter((w) => w.key === 'runtime').map((w) => w.message);
+  const dindWarnings = warnings.filter((w) => w.key === 'docker_in_docker').map((w) => w.message);
+  return (
+    <Card data-testid="ws-runtime">
+      <CardHeader>
+        <CardTitle>Isolation</CardTitle>
+        <CardDescription>
+          The OCI runtime that runs each session container. A sandboxing runtime must be installed and registered with
+          Docker on the host.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 sm:grid-cols-2">
+        <ErrorAlert error={loadError} className="sm:col-span-2" />
+        <FormField
+          label="Runtime"
+          htmlFor="ws-runtime"
+          hint={
+            current && !current.available
+              ? 'Not installed on this Docker host: sessions fail to start until it is.'
+              : current?.description || (runtime === '' ? 'Docker’s default runtime (usually runc).' : undefined)
+          }
+          error={errors.runtime}
+        >
+          <Select
+            id="ws-runtime"
+            value={runtime}
+            onChange={(e) => {
+              const r = list.find((x) => x.name === e.target.value);
+              onRuntime(e.target.value, !!r?.docker_in_docker);
+            }}
+            data-testid="ws-runtime-select"
+          >
+            {!list.some((r) => r.name === '') && <option value="">Docker default</option>}
+            {runtime !== '' && !current && <option value={runtime}>{runtimes ? `${runtime} (unknown)` : runtime}</option>}
+            {list.map((r) => (
+              <option key={r.name || 'default'} value={r.name} disabled={!r.available && r.name !== runtime}>
+                {r.label || r.name || 'Docker default'}
+                {r.available ? '' : ' — not installed on this Docker host'}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <div className="flex flex-col gap-2">
+          <SwitchField
+            label="Docker inside the session"
+            description={
+              dindAllowed
+                ? 'Start a Docker daemon in each session, so users can build and run containers without access to the host.'
+                : 'Needs a runtime that supports it (Sysbox).'
+            }
+          >
+            <Switch
+              checked={dockerInDocker && dindAllowed}
+              disabled={!dindAllowed}
+              onCheckedChange={onDockerInDocker}
+              data-testid="ws-docker-in-docker"
+            />
+          </SwitchField>
+          {errors.dind && <p className="text-xs text-destructive">{errors.dind}</p>}
+        </div>
+        <InlineWarnings messages={[...runtimeWarnings, ...dindWarnings]} className="sm:col-span-2" />
       </CardContent>
     </Card>
   );

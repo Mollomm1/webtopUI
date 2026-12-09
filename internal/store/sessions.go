@@ -87,6 +87,18 @@ type Session struct {
 	HooksDone      bool
 	PausedAt       *time.Time
 	StoppedAt      *time.Time
+
+	// Runtime is the OCI runtime ("" = Docker default).
+	Runtime string
+	// WebFilterID and EgressGatewayID are the egress controls the session
+	// launched with (nil = none / direct).
+	WebFilterID     *string
+	EgressGatewayID *string
+	// Recording is set when the session's screen is recorded.
+	Recording bool
+	// UsagePool is what the session's running time counts against for usage
+	// limits: "" (its user) or a group id (a shared group pool).
+	UsagePool string
 }
 
 // Secure reports whether the session runs in Selkies secure mode (Phase 2+).
@@ -123,7 +135,8 @@ const sessCols = `s.id, s.user_id, coalesce(u.username, ''), s.workspace_id, s.w
 	s.error, s.image, s.container_id, s.network_id, s.container_ip, s.auth_user, s.auth_secret_enc, s.resolved_policy,
 	s.language, s.timezone, s.keepalive_seconds, s.time_limit_seconds, s.created_at, s.ready_at, s.last_activity_at,
 	s.ended_at, s.end_reason, s.master_token_enc, s.owner_token_enc, s.launch_ip, s.profile_volume, s.network,
-	s.launch_values, s.banner, s.hooks_done, s.paused_at, s.stopped_at`
+	s.launch_values, s.banner, s.hooks_done, s.paused_at, s.stopped_at, s.runtime, s.web_filter_id::text,
+	s.egress_gateway_id::text, s.recording, s.usage_pool`
 
 const sessFrom = ` from sessions s left join users u on u.id = s.user_id`
 
@@ -134,7 +147,8 @@ func scanSession(r pgx.Row) (*Session, error) {
 		&s.Error, &s.Image, &s.ContainerID, &s.NetworkID, &s.ContainerIP, &s.AuthUser, &s.AuthSecretEnc, &pol,
 		&s.Language, &s.Timezone, &s.KeepaliveSeconds, &s.TimeLimitSeconds, &s.CreatedAt, &s.ReadyAt,
 		&s.LastActivityAt, &s.EndedAt, &s.EndReason, &s.MasterTokenEnc, &s.OwnerTokenEnc, &s.LaunchIP, &s.ProfileVolume,
-		&s.Network, &lv, &banner, &s.HooksDone, &s.PausedAt, &s.StoppedAt)
+		&s.Network, &lv, &banner, &s.HooksDone, &s.PausedAt, &s.StoppedAt, &s.Runtime, &s.WebFilterID,
+		&s.EgressGatewayID, &s.Recording, &s.UsagePool)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -196,13 +210,15 @@ func (s *Store) CreateSession(ctx context.Context, sess *Session, max int, exclu
 		}
 		return tx.QueryRow(ctx, `insert into sessions (id, user_id, workspace_id, workspace_name, thumbnail_url, state,
 			image, auth_user, auth_secret_enc, resolved_policy, language, timezone, keepalive_seconds, time_limit_seconds,
-			master_token_enc, owner_token_enc, launch_ip, profile_volume, network, launch_values, banner)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			master_token_enc, owner_token_enc, launch_ip, profile_volume, network, launch_values, banner,
+			runtime, web_filter_id, egress_gateway_id, recording, usage_pool)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 			returning created_at, last_activity_at`,
 			sess.ID, sess.UserID, sess.WorkspaceID, sess.WorkspaceName, sess.ThumbnailURL, sess.State, sess.Image,
 			sess.AuthUser, sess.AuthSecretEnc, jsonb(sess.ResolvedPolicy), sess.Language, sess.Timezone,
 			sess.KeepaliveSeconds, sess.TimeLimitSeconds, sess.MasterTokenEnc, sess.OwnerTokenEnc, sess.LaunchIP,
-			sess.ProfileVolume, sess.Network, jsonb(lv), jsonb(sess.Banner)).Scan(&sess.CreatedAt, &sess.LastActivityAt)
+			sess.ProfileVolume, sess.Network, jsonb(lv), jsonb(sess.Banner), sess.Runtime, sess.WebFilterID,
+			sess.EgressGatewayID, sess.Recording, sess.UsagePool).Scan(&sess.CreatedAt, &sess.LastActivityAt)
 	}))
 }
 
@@ -246,6 +262,7 @@ func (s *Store) SetState(ctx context.Context, id, state string, errMsg *string, 
 	if err != nil {
 		return false, mapErr(err)
 	}
+	s.syncUsage(ctx, id)
 	return ct.RowsAffected() > 0, nil
 }
 
@@ -262,6 +279,7 @@ func (s *Store) MarkReady(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.syncUsage(ctx, id)
 	return ct.RowsAffected() > 0, nil
 }
 
@@ -269,6 +287,7 @@ func (s *Store) MarkReady(ctx context.Context, id string) (bool, error) {
 func (s *Store) MarkTerminated(ctx context.Context, id, reason string) error {
 	_, err := s.pool.Exec(ctx, `update sessions set state='terminated', ended_at=now(),
 		end_reason=coalesce(end_reason, $2), container_ip=null where id=$1`, id, reason)
+	s.syncUsage(ctx, id)
 	if err == nil {
 		_, err = s.pool.Exec(ctx, `update session_participants set revoked_at=now() where session_id=$1 and revoked_at is null`, id)
 	}
@@ -281,6 +300,7 @@ func (s *Store) MarkStopped(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.syncUsage(ctx, id)
 	return ct.RowsAffected() > 0, nil
 }
 
@@ -294,6 +314,7 @@ func (s *Store) SetPaused(ctx context.Context, id string, paused bool) (bool, er
 	if err != nil {
 		return false, err
 	}
+	s.syncUsage(ctx, id)
 	return ct.RowsAffected() > 0, nil
 }
 

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { usePolicyDefinitions, useRevokeParticipant } from '@/api/admin';
 import type { Session, SessionEvent, Share } from '@/api/types';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { formatPolicyValue } from '@/components/PolicyEditor';
+import { formatPolicyValue, usePolicyRefs } from '@/components/PolicyEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,6 +49,12 @@ export function SessionInfoCard({ session: s }: { session: Session }) {
           <Row label="Connections">{s.connections}</Row>
           <Row label="Persistent profile">{s.persistent_profile ? 'Yes' : 'No'}</Row>
           <Row label="Network">{s.network || dash}</Row>
+          <Row label="Web filter">{s.web_filtered ? 'Filtered' : 'Off'}</Row>
+          <Row label="Egress gateway">{s.egress_gateway || 'Direct'}</Row>
+          <Row label="Recording">
+            {s.recording ? (s.recording_notice ? 'Recorded, user is told' : 'Recorded, without notice') : 'Off'}
+          </Row>
+          <Row label="Runtime">{s.runtime || 'Docker default'}</Row>
           <Row label="Idle disconnect">{s.idle_disconnect > 0 ? formatDuration(s.idle_disconnect) : 'Off'}</Row>
           {(s.language || s.timezone) && (
             <Row label="Locale">{[s.language, s.timezone].filter(Boolean).join(' · ')}</Row>
@@ -79,6 +85,7 @@ export function ResolvedPolicyCard({ policy }: { policy: Session['policy'] }) {
   const can = useCan();
   const canReadDefs = can('settings.view') || can('groups.view') || can('workspaces.view');
   const defs = usePolicyDefinitions(canReadDefs);
+  const refs = usePolicyRefs(defs.data, canReadDefs);
   const byKey = new Map((defs.data ?? []).map((d) => [d.key, d]));
   const entries = Object.entries(policy ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return (
@@ -100,7 +107,7 @@ export function ResolvedPolicyCard({ policy }: { policy: Session['policy'] }) {
                     {def?.label ?? <code className="text-xs">{k}</code>}
                   </dt>
                   <dd className="shrink-0 font-medium tabular-nums">
-                    {def ? formatPolicyValue(def, v) : JSON.stringify(v)}
+                    {def ? formatPolicyValue(def, v, refs.names) : JSON.stringify(v)}
                   </dd>
                 </div>
               );

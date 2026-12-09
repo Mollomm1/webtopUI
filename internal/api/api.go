@@ -18,9 +18,12 @@ import (
 	"webtopui/internal/auth"
 	"webtopui/internal/catalog"
 	"webtopui/internal/config"
+	"webtopui/internal/egress"
 	"webtopui/internal/gateway"
 	"webtopui/internal/rbac"
+	"webtopui/internal/recordings"
 	"webtopui/internal/sessions"
+	"webtopui/internal/siem"
 	"webtopui/internal/store"
 )
 
@@ -31,6 +34,9 @@ type API struct {
 	gw       *gateway.Gateway
 	reg      *catalog.Registry
 	keys     *auth.Keys
+	egress   *egress.Service
+	siem     *siem.Forwarder
+	recs     *recordings.Store
 	log      *slog.Logger
 	pwPolicy auth.PasswordPolicy
 	version  string
@@ -46,6 +52,10 @@ type API struct {
 
 	ssoMu    sync.Mutex
 	ssoCache map[string]*ssoClient
+
+	gwMu      sync.Mutex
+	gwNames   map[string]string
+	gwNamesAt time.Time
 }
 
 type Deps struct {
@@ -55,13 +65,16 @@ type Deps struct {
 	Gateway  *gateway.Gateway
 	Registry *catalog.Registry
 	Keys     *auth.Keys
+	Egress   *egress.Service
+	SIEM     *siem.Forwarder
+	Recs     *recordings.Store
 	Log      *slog.Logger
 	Version  string
 }
 
 func New(d Deps) *API {
 	return &API{
-		cfg: d.Config, st: d.Store, mgr: d.Manager, gw: d.Gateway, reg: d.Registry, keys: d.Keys, log: d.Log, version: d.Version,
+		cfg: d.Config, st: d.Store, mgr: d.Manager, gw: d.Gateway, reg: d.Registry, keys: d.Keys, egress: d.Egress, siem: d.SIEM, recs: d.Recs, log: d.Log, version: d.Version,
 		pwPolicy:   auth.PasswordPolicy{MinLength: d.Config.Security.PasswordMinLength},
 		limiter:    newLimiter(20, time.Minute),
 		mfaLimit:   newLimiter(10, 5*time.Minute),
@@ -192,6 +205,11 @@ func (a *API) Register(mux *http.ServeMux) {
 	h("DELETE /api/v1/admin/sessions/{id}", perm(rbac.SessionsManage, a.terminateSession))
 	h("POST /api/v1/admin/sessions/{id}/shadow", a.user(a.shadowSession))
 	h("DELETE /api/v1/admin/sessions/{id}/participants/{pid}", a.principal(a.removeParticipant))
+
+	a.registerSecurity(mux)
+	a.registerNetwork(mux)
+	a.registerEgressGateways(mux)
+	a.registerSIEM(mux)
 
 	h("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

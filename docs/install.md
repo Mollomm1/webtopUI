@@ -172,14 +172,24 @@ server {
   sessions, microphone and webcam off, sharing off, and Selkies' own sharing
   links and collaboration disabled. Administrators open features per
   workspace or group.
-- **Egress is all or nothing for now**: by default sessions can reach the
-  internet and your LAN like any container. The `internet_access` policy
-  turned off puts a session on an internal Docker network with no route out
-  at all (only the Docker networks its workspace joins). Finer egress
-  controls are planned for v0.4.
+- **Egress is open unless a policy closes it**: by default sessions can
+  reach the internet and your LAN like any container. Policies can restrict
+  this:
+  - `internet_access` turned off puts a session on an internal Docker network
+    with no route out at all (only the Docker networks its workspace joins).
+  - A **web filter** or an **egress gateway** also puts the session on an
+    internal network. Its only way out is the manager's filtering proxy and
+    DNS resolver, which apply the filter and send the traffic directly or
+    through the gateway (a VPN or an upstream proxy). LAN and private
+    addresses stay unreachable unless the filter allows them.
+- **Recording and thumbnails** use a per-session token for Selkies'
+  computer-use API, which only the manager knows. The gateway refuses those
+  routes to browsers.
 - **The desktop-events listener** (`:8082` inside the manager) is reachable
-  only from session networks and checks a per-session token. Do not publish
-  it.
+  only from session networks and checks a per-session token. The same goes
+  for the egress proxy (`:3128`) and DNS resolver (`:53`), which only serve
+  registered session addresses. Do not publish them.
+- **The threat model** is in [security/threat-model.md](security/threat-model.md).
 - **GPUs are opt-in per workspace**: only render nodes (Intel/AMD) or the
   NVIDIA devices the toolkit provides are passed in, never card nodes. See
   [GPU acceleration](#gpu-acceleration-and-wayland).
@@ -242,12 +252,107 @@ render nodes, never card nodes (no display control), and keep
 `no-new-privileges`, but give GPUs only to workspaces that need them. See
 [ADR 0012](adr/0012-gpu-acceleration.md).
 
+## Sandboxed runtimes (gVisor, Sysbox)
+
+A workspace can run its sessions under another OCI runtime registered with
+Docker (*Workspaces → edit → Isolation*). The list shows the runtimes the
+Docker daemon has; the console refuses a runtime it does not have. See
+[ADR 0023](adr/0023-sandboxed-runtimes-and-commit.md).
+
+- **gVisor (`runsc`)** puts a user-space kernel between the desktop and the
+  host. It suits untrusted code, at the cost of slower video encoding, and
+  some apps do not start under it. Install it as the
+  [gVisor docs](https://gvisor.dev/docs/user_guide/install/) describe
+  (`runsc install` adds it to `/etc/docker/daemon.json`), then reload Docker
+  (`sudo systemctl reload docker`; running containers are not affected).
+- **Sysbox (`sysbox-runc`)** runs system containers. It is what *Docker in
+  Docker* needs: the session gets `START_DOCKER=true`, so LinuxServer's
+  images start their own Docker daemon, without `--privileged`. Install it
+  with the [Sysbox package](https://github.com/nestybox/sysbox#installation)
+  for your distribution.
+
+GPU acceleration cannot be combined with a non-default runtime.
+
+## Egress gateways (VPN)
+
+An egress gateway sends the traffic of the sessions that use it out
+through a VPN or an upstream proxy, not from the host's own address.
+Create gateways in *Admin → Network → Egress gateways*:
+
+- **VPN (gluetun)**: webtopUI runs one [gluetun](https://github.com/qdm12/gluetun)
+  container per gateway. It supports WireGuard and OpenVPN with most VPN
+  providers, or your own server (`VPN_SERVICE_PROVIDER=custom`). Set the
+  gluetun variables for your provider in the gateway. Put credentials
+  (`WIREGUARD_PRIVATE_KEY`, `OPENVPN_PASSWORD`, …) under *secret
+  variables*: they are sealed in the database and never shown again.
+  webtopUI sets gluetun's HTTP proxy, control server and firewall itself,
+  and refuses those variables.
+- **Upstream proxy**: an `http://`, `https://` or `socks5://` proxy with
+  optional credentials.
+
+Then select the gateway in the `egress_gateway` policy of a group or
+workspace. Or allow users to pick from the gateways assigned to their
+groups when they launch (*user-selectable*).
+
+Every session that uses a gateway gets an internal network, so its
+traffic can only leave through the manager, which sends it into the
+gateway. If the tunnel is down, connections fail: they never go out
+directly.
+
+Host requirements for VPN gateways:
+
+- **`/dev/net/tun`** on the Docker host (present on most Linux hosts).
+  gluetun gets this device and the `NET_ADMIN` capability, and nothing
+  else.
+- **The `wireguard` kernel module** (`sudo modprobe wireguard`) for kernel
+  WireGuard. Without it, gluetun falls back to its slower userspace
+  implementation.
+- **Outbound access** from the host to the VPN provider's endpoints.
+
+The manager creates `<prefix>-egress-<id>` containers on their own
+`<prefix>-egress-net-<id>` networks and joins those networks. Containers
+restart with Docker (`unless-stopped`). They are recreated when the gateway
+changes, and removed when it is deleted or disabled. The gateway list
+shows each gateway's health and public IP address. Only TCP goes through a
+gateway: QUIC and other UDP traffic are blocked, and browsers fall back to
+TCP. See [ADR 0019](adr/0019-egress-gateways.md).
+
+## Session recording
+
+With the `recording` policy on (*Settings*, a group or a workspace), every
+session it applies to is recorded from launch to end. The recorder is part
+of Selkies 2.3+, so it needs a LinuxServer Selkies image. Users see a "this
+session is recorded" notice unless `recording_notice` is off. The video
+has no sound. Recordings appear in *Admin → Recordings*:
+
+- `recordings.view` lists recordings and plays them in the browser.
+- `recordings.download` downloads them.
+- `recordings.manage` deletes them and sets storage.
+
+Every playback and download is in the audit log.
+
+- **Storage**: the data volume (`/data/recordings`) by default, or an
+  S3-compatible bucket (AWS S3, MinIO, Ceph, SeaweedFS, Garage, …) set in
+  *Admin → Recordings → Storage*.
+- **Size**: about 0.3–2 MB per minute at the default 10 fps. The recorder
+  only encodes when the screen changes, so idle sessions cost almost
+  nothing.
+- **Segments**: recordings are cut into segments (30 minutes by default),
+  and each segment is stored when it ends. The data volume also holds
+  segments waiting to be stored (`/data/recordings-spool`).
+- **Retention**: `recording_retention_days` deletes videos automatically.
+  The list keeps a *deleted* entry with the metadata.
+- **Tamper detection**: the manager checks each recorder every 30 seconds.
+  A recorder that was stopped is restarted and the interruption is
+  audited. A session whose recording cannot run is paused.
+
 ## Backups
 
 - PostgreSQL: `docker compose exec db pg_dump -U webtopui webtopui > webtopui.sql`
 - The `webtopui-data` volume: `secret.key` (signs logins and encrypts session
   credentials), `tls/`, `acme/`
 - Profile volumes (`docker volume ls --filter label=webtopui.kind=profile`)
+- Recordings on the data volume (`/data/recordings`), when not stored in S3
 
 ## Browsing from the Docker host itself
 

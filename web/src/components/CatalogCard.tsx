@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { BannerAlert } from './BannerAlert';
+import { RecordedBadge } from './SessionBadges';
 import { WorkspaceThumb } from './WorkspaceThumb';
 
 export function CatalogCard({
@@ -72,6 +73,7 @@ export function CatalogCard({
               Profile
             </Badge>
           )}
+          {!isLink && item.recording && <RecordedBadge />}
         </div>
         {isLink ? (
           <a

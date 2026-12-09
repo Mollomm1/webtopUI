@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { usePolicyDefinitions } from '@/api/admin';
+import { useEgressGateways, useWebFilters } from '@/api/network';
 import type { CompatWarning, PolicyDefinition, PolicyScope, PolicyValue, PolicyValues } from '@/api/types';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -34,6 +35,38 @@ export interface PolicyEditorProps {
  * definitions allowed at `scope`, grouped by category. Each row can be "set
  * here" (editable, stored in `value`) or left to inherit.
  */
+export interface RefOption {
+  id: string;
+  name: string;
+  /** Shown after the name, e.g. "disabled". */
+  note?: string;
+}
+
+export interface PolicyRefs {
+  /** Choices per `ref` kind (web_filter, egress_gateway). */
+  options: Record<string, RefOption[] | undefined>;
+  /** Id → name across every kind, for display. */
+  names: Map<string, string>;
+}
+
+/** Web filters and egress gateways that `ref` settings among `defs` point to. */
+export function usePolicyRefs(defs: PolicyDefinition[] | undefined, enabled = true): PolicyRefs {
+  const kinds = new Set((defs ?? []).filter((d) => d.type === 'ref' && d.ref).map((d) => d.ref));
+  const filters = useWebFilters(enabled && kinds.has('web_filter'));
+  const gateways = useEgressGateways({ enabled: enabled && kinds.has('egress_gateway') });
+  const options: PolicyRefs['options'] = {
+    web_filter: filters.data
+      ?.map((f) => ({ id: f.id, name: f.name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    egress_gateway: gateways.data
+      ?.map((g) => ({ id: g.id, name: g.name, note: g.enabled ? undefined : 'disabled' }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+  const names = new Map<string, string>();
+  for (const list of Object.values(options)) for (const o of list ?? []) names.set(o.id, o.name);
+  return { options, names };
+}
+
 export function PolicyEditor({
   scope,
   value,
@@ -44,6 +77,7 @@ export function PolicyEditor({
   disabled = false,
 }: PolicyEditorProps) {
   const defs = usePolicyDefinitions();
+  const refs = usePolicyRefs(defs.data?.filter((d) => d.scopes.includes(scope)));
 
   if (defs.isPending) return <Spinner label="Loading policy definitions…" />;
   if (defs.error) return <ErrorAlert error={defs.error} onRetry={() => void defs.refetch()} />;
@@ -94,6 +128,7 @@ export function PolicyEditor({
                     inheritedValue={inh.value}
                     inheritedSource={inh.source}
                     warnings={warnings.filter((w) => w.key === d.key).map((w) => w.message)}
+                    refs={refs}
                     disabled={disabled}
                     onSetHere={(on) => (on ? setKey(d.key, initialValue(d, inh.value)) : unsetKey(d.key))}
                     onValue={(v) => setKey(d.key, v)}
@@ -115,7 +150,15 @@ function initialValue(def: PolicyDefinition, inherited: PolicyValue): PolicyValu
   return inherited;
 }
 
-export function formatPolicyValue(def: PolicyDefinition, v: PolicyValue | undefined): string {
+export function formatPolicyValue(
+  def: PolicyDefinition,
+  v: PolicyValue | undefined,
+  refNames?: Map<string, string>,
+): string {
+  if (def.type === 'ref') {
+    if (v === undefined || v === null || v === '') return def.none_label || 'None';
+    return refNames?.get(String(v)) ?? String(v);
+  }
   if (v === undefined || v === null) return '—';
   if (def.type === 'bool') return v === true ? 'On' : 'Off';
   if (def.type === 'int') {
@@ -132,6 +175,7 @@ function PolicyRow({
   inheritedValue,
   inheritedSource,
   warnings,
+  refs,
   disabled,
   onSetHere,
   onValue,
@@ -142,6 +186,7 @@ function PolicyRow({
   inheritedValue: PolicyValue;
   inheritedSource: string;
   warnings: string[];
+  refs: PolicyRefs;
   disabled: boolean;
   onSetHere: (on: boolean) => void;
   onValue: (v: PolicyValue) => void;
@@ -174,7 +219,7 @@ function PolicyRow({
         {def.description && <p className="text-xs text-muted-foreground">{def.description}</p>}
         {!isSet && (
           <p className="mt-0.5 text-xs text-muted-foreground/80 italic">
-            {formatPolicyValue(def, inheritedValue)} ({inheritedSource})
+            {formatPolicyValue(def, inheritedValue, refs.names)} ({inheritedSource})
           </p>
         )}
         {warnings.map((w) => (
@@ -191,6 +236,7 @@ function PolicyRow({
           value={current}
           disabled={!isSet || disabled}
           onChange={onValue}
+          refOptions={def.ref ? refs.options[def.ref] : undefined}
           testId={`policy-value-${def.key}`}
         />
       </div>
@@ -204,6 +250,7 @@ function PolicyControl({
   value,
   disabled,
   onChange,
+  refOptions,
   testId,
 }: {
   id: string;
@@ -211,9 +258,34 @@ function PolicyControl({
   value: PolicyValue;
   disabled: boolean;
   onChange: (v: PolicyValue) => void;
+  /** Choices of a `ref` setting; undefined while loading. */
+  refOptions?: RefOption[];
   testId: string;
 }) {
   switch (def.type) {
+    case 'ref': {
+      const str = typeof value === 'string' ? value : '';
+      const known = !str || !!refOptions?.some((o) => o.id === str);
+      return (
+        <Select
+          id={id}
+          value={str}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          wrapperClassName="sm:w-56"
+          data-testid={testId}
+        >
+          <option value="">{def.none_label || 'None'}</option>
+          {!known && <option value={str}>{refOptions ? 'Deleted or unknown' : 'Loading…'}</option>}
+          {(refOptions ?? []).map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+              {o.note ? ` (${o.note})` : ''}
+            </option>
+          ))}
+        </Select>
+      );
+    }
     case 'bool':
       return (
         <Switch

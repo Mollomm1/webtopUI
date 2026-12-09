@@ -116,7 +116,7 @@ Priority: **M** = must for parity, **S** = should, **C** = could. Phase numbers 
 | Volume mappings / file mappings with `{username}` templates | Templated mount specs at system, group, workspace, or user level. File mappings inject small files at start. | M | 2 |
 | Link workspaces | Catalog entry that opens a URL | C | 2 |
 | Server / server-pool workspaces (RDP/VNC/SSH, RemoteApp) | `guacd` connection proxy and `guacamole-common-js` client | C | 5 |
-| Create image from session (`docker commit` + push) | Admin action | C | 3 |
+| Create image from session (`docker commit` + push) | Admin action: commit with the source image's config (session secrets blanked), clean injected files, optional push and a new disabled workspace ([ADR 0023](adr/0023-sandboxed-runtimes-and-commit.md)) | C | 3 (done) |
 | Session banner | Banner text shown on the dashboard and session page | C | 2 |
 
 ### 4.2 Sessions
@@ -132,7 +132,7 @@ Priority: **M** = must for parity, **S** = should, **C** = could. Phase numbers 
 | Session staging (pre-warmed pool) | Pool of generic containers; assigned on request; same incompatibilities as Kasm (no per-user mounts) | S | 4 |
 | Casting (`/cast/<key>`, anonymous, rate limit, captcha, referrer, valid-until) | Cast configs with anonymous ephemeral users | S | 5 |
 | Session history | Sessions table and events | M | 2 |
-| Thumbnails / screenshots | Spike: Selkies Computer Use API vs. `docker exec` screenshot | C | 3 |
+| Thumbnails / screenshots | Selkies computer-use API screenshot (per-session token only the manager knows), downscaled and cached 20 s ([ADR 0020](adr/0020-session-recording.md)) | C | 3 (done) |
 | Language / timezone from client | `LC_ALL`, `TZ` set from browser at launch | S | 1 |
 | Multi-monitor | Selkies "Add Screen +" (`SELKIES_SECOND_SCREEN`); expose as policy | C | 2 |
 
@@ -189,18 +189,18 @@ All of these map to Selkies env vars with `|locked` (§6.5).
 ### 4.7 Network security
 | Kasm feature | Approach | Pri | Phase |
 |---|---|---|---|
-| Web filtering (allow/deny lists, deny-by-default, safe search, categories, SSL bypass) | Layered: (1) browser enterprise policies (Chromium/Firefox `URLBlocklist`/`URLAllowlist`) injected via file mappings; (2) per-zone filtering forward proxy that the session network must go through; (3) DNS-level safe search (forced CNAMEs) and category blocklists (e.g. UT1). TLS interception is optional (CA injected into image trust store). | S | 3 |
-| Egress gateways (VPN / proxy per session) | Session joins an egress network whose gateway is a `gluetun` (WireGuard/OpenVPN) container. Per-group or user-selectable. | S | 3 |
+| Web filtering (allow/deny lists, deny-by-default, safe search, categories, SSL bypass) | Layered: (1) Chromium/Firefox enterprise policies (`URLBlocklist`/`URLAllowlist`, SafeSearch) written into the session; (2) a filtering forward proxy in the manager that filtered sessions must use, since their network is `--internal`; (3) the manager's DNS refuses denied names and forces safe-search hosts. Categories are imported from UT1. Optional TLS inspection with a per-install CA added to the session's trust store, with a bypass list ([ADR 0018](adr/0018-egress-proxy-and-web-filtering.md)). | S | 3 (done) |
+| Egress gateways (VPN / proxy per session) | Sessions on an `--internal` network reach the outside only through the manager's proxy, which chains into the session's gateway: a supervised `gluetun` container (WireGuard/OpenVPN, health-checked, adopted on restart, no direct fallback) or an upstream HTTP/SOCKS proxy. Assigned per group, or offered for users to choose ([ADR 0019](adr/0019-egress-gateways.md)). | S | 3 (done) |
 | Restrict to Docker network / allow network selection | Workspace network policy | S | 2 |
 | Session-to-session isolation | Bridge network with inter-container communication (ICC) disabled, or one network per session. Never published on host ports. | M | 1 |
 
 ### 4.8 Observability, compliance, branding
 | Kasm feature | Approach | Pri | Phase |
 |---|---|---|---|
-| Session recording (Enterprise in Kasm) | Agent-side recorder reads `SELKIES_RECORDING_SOCKET` and remuxes with ffmpeg to fragmented MP4. Upload to S3-compatible storage with template paths and retention. Downloads are audited. | S | 3 |
-| Logging / SIEM (syslog, Splunk HEC, HTTP) | Unified audit stream (our events and Selkies audit webhook) with pluggable sinks | S | 3 |
-| Dashboard & reports (usage, top images, concurrent sessions) | Admin dashboard and CSV export; Prometheus `/metrics` | S | 2 (basic), 3 |
-| Usage limits (hours per day/week/month/total) | Usage accounting from session events; enforced at launch and by the reaper | S | 3 |
+| Session recording (Enterprise in Kasm) | Selkies 2.3's own recorder (fragmented MP4, video only) driven by the manager through the computer-use API (spike S5). Segments are copied out with the Docker archive API and stored on the data volume or S3-compatible storage with template paths and retention. Playback and downloads are audited ([ADR 0020](adr/0020-session-recording.md)). | S | 3 (done) |
+| Logging / SIEM (syslog, Splunk HEC, HTTP) | Unified audit stream (our events and Selkies audit webhook) with pluggable sinks, delivered at least once from cursors ([ADR 0021](adr/0021-siem-forwarding.md)) | S | 3 (done) |
+| Dashboard & reports (usage, top images, concurrent sessions) | Admin dashboard; usage (per user, workspace, image, group, day) and concurrency reports with CSV export; Prometheus `/metrics` | S | 2 (basic), 3 (done) |
+| Usage limits (hours per day/week/month/total) | Running-time spans per session; limits per user or shared group pool; enforced at launch, start and resume, and by stopping sessions over the limit ([ADR 0022](adr/0022-usage-accounting-and-limits.md)) | S | 3 (done) |
 | System metrics (agent CPU/mem/disk) | Agent heartbeat; Prometheus | S | 4 |
 | Branding (logo, colors, login page, title, notice/banner) | Theme settings; `TITLE` env in sessions | S | 2 |
 | Login notice, CAPTCHA, same-site cookie policy, session lifetime | Server settings | C | 2 |
