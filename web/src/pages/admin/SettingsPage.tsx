@@ -12,11 +12,13 @@ import { useCan } from '@/lib/auth';
 import { toast } from '@/lib/toast';
 import { BrandingTab } from './settings/BrandingTab';
 import { MappingsTab } from './settings/MappingsTab';
+import { RoamingProfilesTab } from './settings/RoamingProfilesTab';
 
 const DESCRIPTIONS: Record<string, string> = {
   policies: 'Defaults for every session. Groups and workspaces can override them.',
   mappings: 'Storage and files added to sessions.',
   branding: 'Name, logo and colors of this installation.',
+  roaming: 'Where roaming profiles are saved so they follow users from host to host.',
 };
 
 export function SettingsPage() {
@@ -41,6 +43,9 @@ export function SettingsPage() {
           <TabsTrigger value="branding" data-testid="tab-branding">
             Branding
           </TabsTrigger>
+          <TabsTrigger value="roaming" data-testid="tab-roaming">
+            Roaming profiles
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="policies">
           <PoliciesTab canManage={canManage} />
@@ -50,6 +55,9 @@ export function SettingsPage() {
         </TabsContent>
         <TabsContent value="branding">
           <BrandingTab canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="roaming">
+          <RoamingProfilesTab canManage={canManage} />
         </TabsContent>
       </Tabs>
     </div>

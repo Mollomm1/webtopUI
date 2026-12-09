@@ -34,7 +34,12 @@ func (m *Manager) runHook(ctx context.Context, s *store.Session, u *store.User, 
 	hctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	res, err := m.rt.Exec(hctx, *s.ContainerID, h.Command, h.User, hookEnv(s, u), 4<<10)
+	drv, err := m.sdriver(s)
+	if err != nil {
+		m.event(s.ID, "hook."+name, System, map[string]any{"hook": name, "error": err.Error()})
+		return
+	}
+	res, err := drv.Exec(hctx, *s.ContainerID, h.Command, h.User, hookEnv(s, u), 4<<10)
 	data := map[string]any{"hook": name, "took_ms": time.Since(start).Milliseconds()}
 	if err != nil {
 		data["error"] = err.Error()

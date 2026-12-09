@@ -93,6 +93,13 @@ func TestValidateRejects(t *testing.T) {
 		"webhook on main": {func(c *Config) { c.WebhookListen = ":8080" }, "same port"},
 		"bind root /":     {func(c *Config) { c.Docker.BindMountRoots = []string{"/"} }, "bind_mount_roots"},
 		"bind relative":   {func(c *Config) { c.Docker.BindMountRoots = []string{"srv"} }, "bind_mount_roots"},
+		"agent listen":    {func(c *Config) { c.Cluster.AgentListen = "8444" }, "cluster.agent_listen"},
+		"agent on main":   {func(c *Config) { c.Cluster.AgentListen = ":8080" }, "same port"},
+		"advertise port":  {func(c *Config) { c.Cluster.AgentAdvertise = "manager.lan" }, "cluster.agent_advertise"},
+		"advertise host":  {func(c *Config) { c.Cluster.AgentAdvertise = ":8444" }, "cluster.agent_advertise"},
+		"replica id":      {func(c *Config) { c.Cluster.ReplicaID = "Replica_1" }, "cluster.replica_id"},
+		"storage root":    {func(c *Config) { c.Cluster.StorageRoot = "/storage" }, "cluster.storage_root"},
+		"storage rel":     {func(c *Config) { c.Cluster.StorageRoot = "run/webtopui/storage" }, "cluster.storage_root"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := Default()
@@ -125,5 +132,36 @@ func TestOrigins(t *testing.T) {
 	c.Routing.Mode = RoutingPath
 	if got := c.SessionOrigin("abcdefghijklmnop"); got != c.PublicOrigin() {
 		t.Errorf("path-mode SessionOrigin = %q", got)
+	}
+}
+
+func TestClusterConfig(t *testing.T) {
+	t.Setenv("WEBTOPUI_DATABASE_URL", "postgres://env")
+	t.Setenv("WEBTOPUI_CLUSTER_LISTEN", ":9444")
+	t.Setenv("WEBTOPUI_CLUSTER_ADVERTISE", "eu-1.webtop.example.com:9444")
+	t.Setenv("WEBTOPUI_REPLICA_ID", "eu-1")
+	t.Setenv("WEBTOPUI_ZONE", "Europe")
+	t.Setenv("WEBTOPUI_LOCAL_DOCKER", "false")
+	t.Setenv("WEBTOPUI_STORAGE_ROOT", "/run/webtop/mounts")
+	t.Setenv("WEBTOPUI_AGENT_IMAGE", "registry.example.com/webtopui:0.6.0")
+	c, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ClusterConfig{AgentListen: ":9444", AgentAdvertise: "eu-1.webtop.example.com:9444", ReplicaID: "eu-1",
+		Zone: "Europe", LocalDocker: false, StorageRoot: "/run/webtop/mounts",
+		AgentImage: "registry.example.com/webtopui:0.6.0"}
+	if c.Cluster != want {
+		t.Fatalf("cluster config %+v, want %+v", c.Cluster, want)
+	}
+	d := Default()
+	if d.Cluster.AgentListen != ":8444" || !d.Cluster.LocalDocker || d.Cluster.StorageRoot != "/run/webtopui/storage" {
+		t.Fatalf("defaults %+v", d.Cluster)
+	}
+	// Agents can be turned off.
+	d.DatabaseURL = "postgres://x"
+	d.Cluster.AgentListen = ""
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

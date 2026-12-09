@@ -21,6 +21,7 @@ import type {
   NetworkChoice,
   PolicyValues,
   ProfileMode,
+  ProfileStorageKind,
   Workspace,
   WorkspaceInput,
   WorkspaceKind,
@@ -32,6 +33,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { FormField, SwitchField } from '@/components/FormField';
 import { FormFooter } from '@/components/FormFooter';
 import { ImageStatusCell } from '@/components/ImageStatusCell';
+import { fromPairs, KeyValueEditor, toPairs, type KeyValuePair } from '@/components/KeyValueEditor';
 import { MultiSelect } from '@/components/MultiSelect';
 import { PageHeader } from '@/components/PageHeader';
 import { PolicyEditor } from '@/components/PolicyEditor';
@@ -115,6 +117,19 @@ const NUMBER_FIELDS = [
 
 type NumberKey = (typeof NUMBER_FIELDS)[number]['key'];
 
+const PROFILE_STORAGES: { value: ProfileStorageKind; label: string; hint: string }[] = [
+  {
+    value: 'host',
+    label: 'On the host',
+    hint: 'Profiles stay in a volume on the host that ran the session; the next session of the user goes to the same host.',
+  },
+  {
+    value: 's3',
+    label: 'Roaming',
+    hint: 'Profiles are saved to S3 when a session stops and restored on any host. Needs roaming profile storage in Settings → Roaming profiles.',
+  },
+];
+
 const PROFILE_MODES: { value: ProfileMode; label: string; hint: string }[] = [
   { value: 'off', label: 'Off', hint: 'Every session starts from the image; nothing is kept.' },
   {
@@ -156,6 +171,8 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
     pids_limit: String(workspace?.pids_limit ?? 0),
   });
   const [profileMode, setProfileMode] = useState<ProfileMode>(workspace?.profile_mode ?? 'off');
+  const [profileStorage, setProfileStorage] = useState<ProfileStorageKind>(workspace?.profile_storage ?? 'host');
+  const [hostLabels, setHostLabels] = useState<KeyValuePair[]>(() => toPairs(workspace?.host_labels));
   const [gpu, setGpu] = useState<GPUKind>(workspace?.gpu ?? 'none');
   const [gpuDevice, setGpuDevice] = useState(workspace?.gpu_device ?? '');
   const [forceWayland, setForceWayland] = useState(workspace?.force_wayland ?? false);
@@ -212,6 +229,8 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
         shm_mb: Number(numbers.shm_mb),
         pids_limit: Number(numbers.pids_limit),
         profile_mode: profileMode,
+        profile_storage: profileStorage,
+        host_labels: fromPairs(hostLabels),
         gpu,
         gpu_device: gpu === 'none' ? '' : gpuDevice.trim(),
         force_wayland: forceWayland,
@@ -439,6 +458,28 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
               errors={{ runtime: fieldError(err, 'runtime'), dind: fieldError(err, 'docker_in_docker') }}
               warnings={workspace?.compat_warnings}
             />
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Hosts</CardTitle>
+                <CardDescription>
+                  Sessions only start on hosts that carry all of these labels. A value of <code>*</code> means the key
+                  with any value. Empty: any host.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FormField label="Host labels" error={fieldError(err, 'host_labels')}>
+                  <KeyValueEditor
+                    value={hostLabels}
+                    onChange={setHostLabels}
+                    keyPlaceholder="key (e.g. gpu)"
+                    valuePlaceholder="value or *"
+                    addLabel="Add label"
+                    data-testid="ws-host-labels"
+                  />
+                </FormField>
+              </CardContent>
+            </Card>
           </>
         )}
 
@@ -471,6 +512,27 @@ function WorkspaceForm({ workspace }: { workspace?: Workspace }) {
                     data-testid="ws-profile-mode"
                   >
                     {PROFILE_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              )}
+              {!isLink && profileMode !== 'off' && (
+                <FormField
+                  label="Profile storage"
+                  htmlFor="ws-profile-storage"
+                  hint={PROFILE_STORAGES.find((m) => m.value === profileStorage)?.hint}
+                  error={fieldError(err, 'profile_storage')}
+                >
+                  <Select
+                    id="ws-profile-storage"
+                    value={profileStorage}
+                    onChange={(e) => setProfileStorage(e.target.value as ProfileStorageKind)}
+                    data-testid="ws-profile-storage"
+                  >
+                    {PROFILE_STORAGES.map((m) => (
                       <option key={m.value} value={m.value}>
                         {m.label}
                       </option>

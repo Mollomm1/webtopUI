@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: webtopUI API
-  version: 0.4.0
+  version: 0.6.0
   description: |
     REST API of the webtopUI manager. The dashboard SPA uses the same API, so
     everything the dashboard can do can be automated. All bodies are JSON and all
@@ -33,7 +33,8 @@ info:
     `settings.manage`, `auth.manage`, `api_keys.manage`, `audit.view`,
     `dashboard.view`, `reports.view`, `metrics.view`, `recordings.view`,
     `recordings.download`, `recordings.manage`, `network.manage`,
-    `siem.manage`, and `*` (everything).
+    `siem.manage`, `hosts.view`, `hosts.manage`, `storage.manage`, and `*`
+    (everything).
 
     A user whose `role` is `admin` holds `*`. Other users hold the union of the
     permissions of the roles bound to their groups (`Me.permissions` lists them).
@@ -87,6 +88,10 @@ tags:
     description: Forwarding the audit log and session events to a SIEM.
   - name: admin-reports
     description: Usage and concurrency reports.
+  - name: admin-hosts
+    description: Docker hosts, agents and join tokens, zones, manager replicas, the scheduler and autoscaling.
+  - name: admin-storage
+    description: Cloud storage providers (rclone) and the mappings that mount them in sessions.
 security:
   - cookieAuth: []
   - apiKeyAuth: []
@@ -655,6 +660,7 @@ paths:
       tags: [sessions]
       operationId: stopSession
       summary: Stop the container but keep it (owner or `sessions.manage`).
+      description: '`503` (`host_offline`): the session''s Docker host is unreachable; nothing changed.'
       responses:
         '202':
           description: Stopping
@@ -663,6 +669,7 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /sessions/{id}/start:
     parameters:
       - $ref: '#/components/parameters/SessionID'
@@ -670,6 +677,7 @@ paths:
       tags: [sessions]
       operationId: startSession
       summary: Start a stopped session again (owner or `sessions.manage`).
+      description: '`503` (`host_offline`): the session''s Docker host is unreachable; nothing changed.'
       responses:
         '202':
           description: Starting
@@ -678,6 +686,7 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /sessions/{id}/pause:
     parameters:
       - $ref: '#/components/parameters/SessionID'
@@ -685,6 +694,7 @@ paths:
       tags: [sessions]
       operationId: pauseSession
       summary: Freeze the container's processes (owner or `sessions.manage`).
+      description: '`503` (`host_offline`): the session''s Docker host is unreachable; nothing changed.'
       responses:
         '200':
           description: Paused
@@ -693,6 +703,7 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /sessions/{id}/resume:
     parameters:
       - $ref: '#/components/parameters/SessionID'
@@ -700,6 +711,7 @@ paths:
       tags: [sessions]
       operationId: resumeSession
       summary: Unfreeze a paused session (owner or `sessions.manage`).
+      description: '`503` (`host_offline`): the session''s Docker host is unreachable; nothing changed.'
       responses:
         '200':
           description: Running again
@@ -708,6 +720,7 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /sessions/{id}/connect:
     parameters:
       - $ref: '#/components/parameters/SessionID'
@@ -719,6 +732,11 @@ paths:
         Allowed for the owner and for users the session is shared with. An API
         key with `sessions.launch_for_user` gets a URL that opens the desktop
         as its owner without a dashboard login.
+
+        `409` (`not_ready`): the session is not ready. `503` (`host_offline`):
+        the Docker host running the session is unreachable (down, or its
+        agent disconnected); the session is kept and comes back when the host
+        reconnects.
       responses:
         '200':
           description: OK
@@ -727,6 +745,7 @@ paths:
               schema: { $ref: '#/components/schemas/ConnectResponse' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /sessions/{id}/keepalive:
     parameters:
       - $ref: '#/components/parameters/SessionID'
@@ -2633,6 +2652,833 @@ paths:
               schema: { $ref: '#/components/schemas/ImageJob' }
         '404': { $ref: '#/components/responses/Error' }
 
+  # ----------------------------------------------- phase 4: cluster and hosts
+  /admin/cluster:
+    get:
+      tags: [admin-hosts]
+      operationId: getCluster
+      summary: Manager replicas, the leader, the agent endpoint and the scheduler.
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClusterInfo' }
+        '503': { $ref: '#/components/responses/Error' }
+  /admin/cluster/scheduler:
+    put:
+      tags: [admin-hosts]
+      operationId: updateScheduler
+      summary: Change how sessions are placed on hosts.
+      description: Requires `hosts.manage`. Applies to every replica within seconds.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SchedulerSettings' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchedulerSettings' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/hosts:
+    get:
+      tags: [admin-hosts]
+      operationId: listHosts
+      summary: Docker hosts (the manager's own and enrolled agents) with their status and load.
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Host' }
+  /admin/hosts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    get:
+      tags: [admin-hosts]
+      operationId: getHost
+      summary: A host, its workspace images and its sessions.
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [admin-hosts]
+      operationId: updateHost
+      summary: Rename a host, move it to a zone, drain or disable it, or change its labels and limits.
+      description: |
+        Requires `hosts.manage`. A draining host keeps its sessions but gets
+        no new ones; a disabled host gets none and its staged sessions are
+        removed. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Host' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-hosts]
+      operationId: deleteHost
+      summary: Forget an agent host.
+      description: |
+        Requires `hosts.manage`. The host must have no sessions and must be
+        revoked or offline (`code` = `host_connected`). The local host cannot
+        be deleted.
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/hosts/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    post:
+      tags: [admin-hosts]
+      operationId: revokeHost
+      summary: Revoke an agent's certificate and close its tunnel.
+      description: Requires `hosts.manage`. The agent must enroll again with a new join token. Audited.
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Revoked }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/hosts/{id}/metrics:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+      - name: hours
+        in: query
+        schema: { type: integer, minimum: 1, maximum: 168, default: 24 }
+    get:
+      tags: [admin-hosts]
+      operationId: getHostMetrics
+      summary: CPU, memory, disk and session samples of a host (one per minute, kept 7 days).
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/HostMetric' }
+  /admin/join-tokens:
+    get:
+      tags: [admin-hosts]
+      operationId: listJoinTokens
+      summary: Join tokens that enroll new agents.
+      description: Requires `hosts.manage`. Secrets are never shown again.
+      x-permission: hosts.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JoinToken' }
+    post:
+      tags: [admin-hosts]
+      operationId: createJoinToken
+      summary: Create a join token and the command that starts an agent with it.
+      description: Requires `hosts.manage`. The token is shown once. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JoinTokenInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JoinTokenCreated' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/join-tokens/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceID'
+    delete:
+      tags: [admin-hosts]
+      operationId: deleteJoinToken
+      summary: Delete a join token (hosts it enrolled stay).
+      description: Requires `hosts.manage`.
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/zones:
+    get:
+      tags: [admin-hosts]
+      operationId: listZones
+      summary: Zones (groups of hosts with their own gateway origin).
+      description: Requires `hosts.view`, `hosts.manage`, `settings.view` or `groups.view`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Zone' }
+    post:
+      tags: [admin-hosts]
+      operationId: createZone
+      summary: Create a zone.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ZoneInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Zone' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/zones/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-hosts]
+      operationId: updateZone
+      summary: Update a zone.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ZoneInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Zone' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-hosts]
+      operationId: deleteZone
+      summary: Delete a zone without hosts.
+      description: Requires `hosts.manage`. The default zone and zones in use cannot be deleted (409).
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /zones:
+    get:
+      tags: [catalog]
+      operationId: listMyZones
+      summary: Zones a user may pick at launch (when a catalog item has `zone_choice`).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ZoneChoice' }
+
+  # ------------------------------------------------------ phase 4: staging
+  /admin/staging:
+    get:
+      tags: [admin-workspaces]
+      operationId: listStaging
+      summary: Staging pools (pre-warmed sessions) with their current counts.
+      description: Requires `workspaces.view` or `hosts.view`.
+      x-permission: workspaces.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StagingConfig' }
+    post:
+      tags: [admin-workspaces]
+      operationId: createStaging
+      summary: Keep sessions of a workspace started ahead of demand.
+      description: Requires `workspaces.manage`. Audited.
+      x-permission: workspaces.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StagingInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StagingConfig' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/staging/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-workspaces]
+      operationId: updateStaging
+      summary: Update a staging pool.
+      description: Requires `workspaces.manage`. Audited.
+      x-permission: workspaces.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StagingInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StagingConfig' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-workspaces]
+      operationId: deleteStaging
+      summary: Delete a staging pool; its idle staged sessions are removed.
+      description: Requires `workspaces.manage`. Audited.
+      x-permission: workspaces.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ------------------------------------------- phase 4: roaming profile storage
+  /admin/profile-storage:
+    get:
+      tags: [admin-settings]
+      operationId: getProfileStorage
+      summary: The S3 bucket roaming profiles are saved to.
+      description: Requires `settings.view`. The secret key is never returned.
+      x-permission: settings.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileStorage' }
+    put:
+      tags: [admin-settings]
+      operationId: updateProfileStorage
+      summary: Change where roaming profiles are saved.
+      description: |
+        Requires `settings.manage`. `secret_access_key` left out keeps the stored
+        key; `null` or an empty string clears it. An empty bucket turns roaming
+        off (workspaces with `profile_storage` = `s3` then keep profiles on hosts).
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileStorageInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileStorage' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/profile-storage/test:
+    post:
+      tags: [admin-settings]
+      operationId: testProfileStorage
+      summary: Write, read and delete a test object with these settings (not saved).
+      description: Requires `settings.manage`. A left-out secret uses the stored one.
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileStorageInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestResult' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  # ----------------------------------------------- phase 4: storage mappings
+  /admin/storage/kinds:
+    get:
+      tags: [admin-storage]
+      operationId: listStorageKinds
+      summary: Storage provider kinds and their settings, and the OAuth redirect URI to register.
+      description: Requires `storage.manage` or `settings.view`.
+      x-permission: storage.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageKinds' }
+  /admin/storage/providers:
+    get:
+      tags: [admin-storage]
+      operationId: listStorageProviders
+      summary: Storage providers (S3, WebDAV, Nextcloud, Google Drive, OneDrive, Dropbox).
+      description: Requires `storage.manage` or `settings.view`.
+      x-permission: storage.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StorageProvider' }
+    post:
+      tags: [admin-storage]
+      operationId: createStorageProvider
+      summary: Create a storage provider.
+      description: Requires `storage.manage`. Audited.
+      x-permission: storage.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageProviderInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/storage/providers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-storage]
+      operationId: updateStorageProvider
+      summary: Update a storage provider. A secret left out keeps its value; an empty one clears it.
+      description: Requires `storage.manage`. Audited.
+      x-permission: storage.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageProviderInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-storage]
+      operationId: deleteStorageProvider
+      summary: Delete a storage provider and its mappings.
+      description: Requires `storage.manage`. Running sessions keep their mounts until they stop. Audited.
+      x-permission: storage.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/storage/mappings:
+    get:
+      tags: [admin-storage]
+      operationId: listStorageMappings
+      summary: Storage mappings of users, groups and workspaces.
+      description: Requires `storage.manage` or `settings.view`.
+      x-permission: storage.manage
+      parameters:
+        - name: scope
+          in: query
+          schema: { $ref: '#/components/schemas/StorageScope' }
+        - name: scope_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StorageMapping' }
+    post:
+      tags: [admin-storage]
+      operationId: createStorageMapping
+      summary: Mount a provider in the sessions of a user, a group or a workspace.
+      description: Requires `storage.manage`. Audited.
+      x-permission: storage.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageMappingInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageMapping' }
+        '400': { $ref: '#/components/responses/Error' }
+  /admin/storage/mappings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-storage]
+      operationId: updateStorageMapping
+      summary: Update a storage mapping (provider and scope cannot change).
+      description: Requires `storage.manage`. Audited.
+      x-permission: storage.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageMappingInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageMapping' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-storage]
+      operationId: deleteStorageMapping
+      summary: Delete a storage mapping.
+      description: Requires `storage.manage`. Audited.
+      x-permission: storage.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/storage/mappings/{id}/connect:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [admin-storage]
+      operationId: connectStorageMapping
+      summary: Start connecting an OAuth account (Google Drive, OneDrive, Dropbox) to a mapping.
+      description: Requires `storage.manage` and a dashboard login. Open `auth_url`; the provider redirects back to `/storage/oauth/callback`.
+      x-permission: storage.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthStart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /account/storage:
+    get:
+      tags: [account]
+      operationId: getMyStorage
+      summary: My storage mappings, the providers I may map, and mappings my groups give me.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyStorage' }
+    post:
+      tags: [account]
+      operationId: createMyStorage
+      summary: Add a storage mapping to my sessions.
+      description: Needs the `storage_user_mappings` setting; at most `storage_max_user_mappings` (409 `limit_reached`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageMappingInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageMapping' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /account/storage/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [account]
+      operationId: updateMyStorage
+      summary: Update one of my storage mappings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageMappingInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageMapping' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [account]
+      operationId: deleteMyStorage
+      summary: Delete one of my storage mappings.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /account/storage/{id}/connect:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    post:
+      tags: [account]
+      operationId: connectMyStorage
+      summary: Start connecting my cloud drive account to one of my mappings.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthStart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /storage/oauth/callback:
+    get:
+      tags: [account]
+      operationId: storageOAuthCallback
+      summary: Where cloud drive providers redirect after consent (browser only).
+      description: |
+        Stores the account's token on the mapping and redirects to the page
+        that started the flow with `storage=connected`, or `storage=error`
+        and `storage_error`.
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+        - name: code
+          in: query
+          schema: { type: string }
+      responses:
+        '303': { $ref: '#/components/responses/Redirect' }
+
+  # ------------------------------------------------------ phase 4: autoscaling
+  /admin/autoscale/kinds:
+    get:
+      tags: [admin-hosts]
+      operationId: listAutoscaleKinds
+      summary: Autoscaling provider kinds (Hetzner Cloud, Proxmox VE) and their settings.
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AutoscaleKind' }
+  /admin/autoscale/proxmox-template.sh:
+    get:
+      tags: [admin-hosts]
+      operationId: getProxmoxTemplateScript
+      summary: Shell script that prepares a Proxmox VE VM template for autoscaling.
+      description: |
+        Requires `hosts.view` or `hosts.manage`. Run it as root in a VM with
+        Docker installed (and no agent container), then convert the VM to a
+        template. It installs the boot script as
+        `/usr/local/sbin/webtopui-agent-boot` and enables
+        `webtopui-agent-boot.service`, which starts the agent from the boot
+        payload of each clone.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: The script (served as an attachment)
+          content:
+            text/x-shellscript:
+              schema: { type: string }
+  /admin/autoscale/providers:
+    get:
+      tags: [admin-hosts]
+      operationId: listAutoscaleProviders
+      summary: Accounts the autoscaler creates hosts in.
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AutoscaleProvider' }
+    post:
+      tags: [admin-hosts]
+      operationId: createAutoscaleProvider
+      summary: Add an autoscaling provider account.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutoscaleProviderInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoscaleProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/autoscale/providers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-hosts]
+      operationId: updateAutoscaleProvider
+      summary: Update a provider. A secret left out keeps its value.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutoscaleProviderInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoscaleProvider' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-hosts]
+      operationId: deleteAutoscaleProvider
+      summary: Delete a provider no configuration uses.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/autoscale/configs:
+    get:
+      tags: [admin-hosts]
+      operationId: listAutoscaleConfigs
+      summary: Autoscaling configurations (one per zone and provider).
+      description: Requires `hosts.view` or `hosts.manage`.
+      x-permission: hosts.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AutoscaleConfig' }
+    post:
+      tags: [admin-hosts]
+      operationId: createAutoscaleConfig
+      summary: Create an autoscaling configuration (created disabled unless `enabled` is sent).
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutoscaleConfigInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoscaleConfig' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/autoscale/configs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    patch:
+      tags: [admin-hosts]
+      operationId: updateAutoscaleConfig
+      summary: Update an autoscaling configuration.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutoscaleConfigInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoscaleConfig' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [admin-hosts]
+      operationId: deleteAutoscaleConfig
+      summary: Delete an autoscaling configuration. Hosts it created stay until removed.
+      description: Requires `hosts.manage`. Audited.
+      x-permission: hosts.manage
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/autoscale/configs/{id}/preview:
+    parameters:
+      - $ref: '#/components/parameters/ID'
+    get:
+      tags: [admin-hosts]
+      operationId: previewAutoscale
+      summary: What the autoscaler would do now, and the provider's instances (no changes made).
+      description: Requires `hosts.manage`.
+      x-permission: hosts.manage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoscalePreview' }
+        '404': { $ref: '#/components/responses/Error' }
+
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2708,6 +3554,10 @@ components:
         mfa:
           $ref: '#/components/schemas/MfaChallenge'
           description: Set with `code` = `mfa_required` on login
+        rejections:
+          type: array
+          items: { $ref: '#/components/schemas/NoHostRejection' }
+          description: 'Why each Docker host refused the session (`code` = `no_host`, 503); only sent to callers with `hosts.view` or `hosts.manage`'
 
     MfaMethod:
       type: string
@@ -3056,7 +3906,7 @@ components:
         description: { type: string }
         category:
           type: string
-          description: 'UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits'
+          description: 'UI section: Sessions, Clipboard & files, Devices, Desktop, Sharing, Streaming, Watermark, Network, Security, Recording, Usage limits, Placement, Storage'
         unit: { type: string, description: 'Display unit for int values, e.g. "seconds"' }
         default:
           oneOf:
@@ -3074,8 +3924,8 @@ components:
           description: 'When set, 0 is allowed besides min..max and means this (e.g. "No cap")'
         ref:
           type: string
-          enum: [web_filter, egress_gateway]
-          description: 'ref settings: what the value (an id, or empty) points to: a web filter policy or an egress gateway'
+          enum: [web_filter, egress_gateway, zone]
+          description: 'ref settings: what the value (an id, or empty) points to: a web filter policy, an egress gateway or a zone'
         none_label:
           type: string
           description: 'ref settings: what the empty value means (e.g. "No filtering")'
@@ -3408,7 +4258,7 @@ components:
 
     Workspace:
       type: object
-      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice, runtime, docker_in_docker]
+      required: [id, name, description, image, image_status, update_available, family, categories, thumbnail_url, cpu_cores, memory_mb, shm_mb, pids_limit, profile_mode, gpu, gpu_device, force_wayland, enabled, settings, group_ids, compat_warnings, created_at, updated_at, kind, link_url, hidden, banner, exec_hooks, launch_form, run_override, networks, network_choice, runtime, docker_in_docker, host_labels, profile_storage]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: '#/components/schemas/WorkspaceKind' }
@@ -3458,6 +4308,10 @@ components:
           items: { type: string }
           description: Docker networks sessions join (empty = the default session network)
         network_choice: { $ref: '#/components/schemas/NetworkChoice' }
+        host_labels:
+          $ref: '#/components/schemas/Labels'
+          description: 'Labels a host must carry to run the workspace ("*" = the key with any value)'
+        profile_storage: { $ref: '#/components/schemas/ProfileStorageKind' }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:
           type: array
@@ -3505,6 +4359,8 @@ components:
           type: array
           items: { type: string }
         network_choice: { $ref: '#/components/schemas/NetworkChoice' }
+        host_labels: { $ref: '#/components/schemas/Labels' }
+        profile_storage: { $ref: '#/components/schemas/ProfileStorageKind' }
         settings: { $ref: '#/components/schemas/PolicyValues' }
         group_ids:
           type: array
@@ -3530,7 +4386,7 @@ components:
 
     CatalogItem:
       type: object
-      required: [id, name, description, categories, thumbnail_url, family, available, kind, link_url, banner, launch_form, network_choice, networks, profile_mode, profile_exists, recording, egress_gateways, egress_default]
+      required: [id, name, description, categories, thumbnail_url, family, available, kind, link_url, banner, launch_form, network_choice, networks, profile_mode, profile_exists, recording, egress_gateways, egress_default, zone_choice]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: '#/components/schemas/WorkspaceKind' }
@@ -3560,6 +4416,7 @@ components:
           items: { $ref: '#/components/schemas/EgressChoice' }
           description: Egress gateways the user may pick at launch (empty when they cannot choose)
         egress_default: { type: [string, 'null'], format: uuid, description: 'Gateway used when the user does not pick one (null: direct)' }
+        zone_choice: { type: boolean, description: 'The user may pick a zone at launch (GET /zones)' }
 
     SessionState:
       type: string
@@ -3623,6 +4480,8 @@ components:
         egress_gateway: { type: [string, 'null'], description: Name of the egress gateway the session's traffic leaves through }
         runtime: { type: string, description: 'OCI runtime (empty: Docker default)' }
         screenshot: { type: boolean, description: 'GET /sessions/{id}/thumbnail works for this session' }
+        host_id: { type: string, description: 'Docker host running the session (admin access only)' }
+        zone_id: { type: [string, 'null'], format: uuid, description: 'Zone of that host (admin access only)' }
         policy:
           $ref: '#/components/schemas/PolicyValues'
           description: Resolved policy frozen at launch
@@ -3648,6 +4507,10 @@ components:
           type: string
           format: uuid
           description: 'Egress gateway to use, one of CatalogItem.egress_gateways (users with the egress_user_choice setting)'
+        zone_id:
+          type: string
+          format: uuid
+          description: 'Zone to run in, one of GET /zones (catalog items with zone_choice)'
 
     ConnectResponse:
       type: object
@@ -3781,7 +4644,7 @@ components:
 
     Profile:
       type: object
-      required: [workspace_id, workspace_name, user_id, username, volume, created_at, in_use]
+      required: [workspace_id, workspace_name, user_id, username, volume, created_at, in_use, storage, host_id, hosts, size_bytes, version, status, error, synced_at]
       properties:
         workspace_id: { type: string }
         workspace_name: { type: string }
@@ -3790,6 +4653,17 @@ components:
         volume: { type: string, description: Docker volume name }
         created_at: { type: [string, 'null'], format: date-time }
         in_use: { type: boolean, description: A session currently mounts it }
+        storage: { type: string, enum: [host, s3], description: 'host: a Docker volume on one host; s3: a roaming profile saved to the profile bucket' }
+        host_id: { type: string, description: 'Host of the volume (s3: of the newest cached copy)' }
+        hosts:
+          type: array
+          items: { type: string }
+          description: Reachable hosts that hold a copy
+        size_bytes: { type: integer, description: Size of the last saved archive (s3) }
+        version: { type: integer, description: Saves so far (s3) }
+        status: { type: string, enum: ['', ok, syncing, error], description: 'State of the last save (s3)' }
+        error: { type: string }
+        synced_at: { type: [string, 'null'], format: date-time }
 
     MappingScope:
       type: string
@@ -4374,3 +5248,653 @@ components:
         finished_at: { type: [string, 'null'], format: date-time }
         image_id: { type: string }
         workspace_id: { type: [string, 'null'], format: uuid }
+
+    # ------------------------------------------------------------- phase 4
+    Labels:
+      type: object
+      additionalProperties: { type: string }
+      description: 'Host labels, key → value. Keys: 1-64 lowercase letters, digits and . _ / -'
+
+    SchedulerSettings:
+      type: object
+      required: [strategy, ignore_image_cache]
+      properties:
+        strategy:
+          type: string
+          enum: [spread, binpack]
+          description: 'spread: the least-loaded host; binpack: fill the busiest host that fits (lets autoscaling remove empty hosts)'
+        ignore_image_cache: { type: boolean, description: Do not prefer hosts that already have the workspace image }
+
+    Replica:
+      type: object
+      required: [id, hostname, version, agent_addr, zone_id, leader, started_at, heartbeat_at]
+      properties:
+        id: { type: string }
+        hostname: { type: string }
+        version: { type: string }
+        agent_addr: { type: string, description: Endpoint agents dial (host:port) }
+        zone_id: { type: [string, 'null'], format: uuid }
+        leader: { type: boolean, description: Runs the scheduler-wide loops (reaper, staging, autoscaling, pre-pulls) }
+        started_at: { type: string, format: date-time }
+        heartbeat_at: { type: string, format: date-time }
+
+    ClusterInfo:
+      type: object
+      required: [replica_id, leader, replicas, agent_address, ca_fingerprint, scheduler]
+      properties:
+        replica_id: { type: string, description: The replica that answered }
+        leader: { type: boolean, description: The replica that answered is the leader }
+        replicas:
+          type: array
+          items: { $ref: '#/components/schemas/Replica' }
+        agent_address: { type: string, description: 'Endpoint agents dial (empty: agents are off)' }
+        ca_fingerprint: { type: string, description: SHA-256 of the cluster CA certificate (hex) }
+        scheduler: { $ref: '#/components/schemas/SchedulerSettings' }
+
+    HostState:
+      type: string
+      enum: [active, draining, disabled]
+
+    HostGPU:
+      type: object
+      required: [kind, device, vendor]
+      properties:
+        kind: { type: string, enum: [dri, nvidia] }
+        device: { type: string, description: 'Render node (/dev/dri/renderD128) or NVIDIA index' }
+        vendor: { type: string, enum: [intel, amd, nvidia, other] }
+        pci: { type: string }
+
+    HostStatus:
+      type: object
+      description: Last snapshot the host sent (zero values before its first heartbeat)
+      required: [hostname, os, arch, kernel, docker_version, cpus, cpu_usage, load1, mem_total, mem_used, disk_total, disk_used, gpus, runtimes, containers, collected_at]
+      properties:
+        hostname: { type: string }
+        os: { type: string }
+        arch: { type: string }
+        kernel: { type: string }
+        docker_version: { type: string }
+        cpus: { type: integer }
+        cpu_usage: { type: number, description: '0-1 of all CPUs' }
+        load1: { type: number }
+        mem_total: { type: integer }
+        mem_used: { type: integer }
+        disk_total: { type: integer, description: "Size of the filesystem of Docker's data root" }
+        disk_used: { type: integer }
+        gpus:
+          type: array
+          items: { $ref: '#/components/schemas/HostGPU' }
+        runtimes:
+          type: array
+          items: { type: string }
+          description: OCI runtimes Docker offers
+        containers: { type: integer, description: Running containers }
+        collected_at: { type: string, format: date-time }
+
+    Host:
+      type: object
+      required: [id, name, kind, zone_id, zone_name, state, labels, max_sessions, cpu_overcommit, memory_overcommit, sessions_per_gpu, cert_serial, cert_expires_at, revoked, status, version, address, last_seen_at, autoscale_id, provider_instance_id, created_at, updated_at, online, connected, sessions, cpu_cores_allocated, memory_mb_allocated]
+      properties:
+        id: { type: string, description: '"local" for the manager''s own Docker host, h-… for agents' }
+        name: { type: string }
+        kind: { type: string, enum: [local, agent] }
+        zone_id: { type: string, format: uuid }
+        zone_name: { type: string }
+        state: { $ref: '#/components/schemas/HostState' }
+        labels: { $ref: '#/components/schemas/Labels' }
+        max_sessions: { type: integer, description: '0 = no limit' }
+        cpu_overcommit: { type: number, description: 'Allocated CPU limits may reach this many times the host''s CPUs (0 = no limit)' }
+        memory_overcommit: { type: number, description: 'Allocated memory limits may reach this many times the host''s memory (0 = no limit)' }
+        sessions_per_gpu: { type: integer, description: 'GPU sessions per GPU (0 = no limit)' }
+        cert_serial: { type: string }
+        cert_expires_at: { type: [string, 'null'], format: date-time }
+        revoked: { type: boolean }
+        status: { $ref: '#/components/schemas/HostStatus' }
+        version: { type: string, description: Agent version }
+        address: { type: string, description: Address the agent connected from }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        autoscale_id: { type: [string, 'null'], format: uuid, description: The autoscaling configuration that created the host }
+        provider_instance_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        online: { type: boolean, description: Sent a heartbeat recently }
+        connected: { type: boolean, description: The replica that answered has a tunnel to the agent }
+        sessions: { type: integer, description: Sessions that have not ended (staged ones included) }
+        cpu_cores_allocated: { type: number, description: Sum of the CPU limits of its sessions }
+        memory_mb_allocated: { type: integer, description: Sum of the memory limits of its sessions }
+
+    HostInput:
+      type: object
+      properties:
+        name: { type: string }
+        zone_id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/HostState' }
+        labels: { $ref: '#/components/schemas/Labels' }
+        max_sessions: { type: integer, minimum: 0, maximum: 10000 }
+        cpu_overcommit: { type: number, minimum: 0, maximum: 100 }
+        memory_overcommit: { type: number, minimum: 0, maximum: 100 }
+        sessions_per_gpu: { type: integer, minimum: 0, maximum: 1000 }
+
+    HostImage:
+      type: object
+      required: [host_id, workspace_id, digest, status, error, progress, updated_at]
+      properties:
+        host_id: { type: string }
+        workspace_id: { type: string, format: uuid }
+        digest: { type: string }
+        status: { type: string, enum: [pulling, ready, error] }
+        error: { type: string }
+        progress:
+          oneOf:
+            - $ref: '#/components/schemas/PullProgress'
+            - type: 'null'
+        updated_at: { type: string, format: date-time }
+
+    HostSession:
+      type: object
+      required: [id, username, workspace_name, state, created_at]
+      properties:
+        id: { type: string }
+        username: { type: string, description: 'Empty for staged sessions' }
+        workspace_name: { type: string }
+        state: { type: string }
+        created_at: { type: string, format: date-time }
+
+    HostDetail:
+      type: object
+      required: [host, images, sessions]
+      properties:
+        host: { $ref: '#/components/schemas/Host' }
+        images:
+          type: array
+          items: { $ref: '#/components/schemas/HostImage' }
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/HostSession' }
+
+    HostMetric:
+      type: object
+      required: [host_id, ts, cpu, mem_used, mem_total, disk_used, disk_total, sessions]
+      properties:
+        host_id: { type: string }
+        ts: { type: string, format: date-time }
+        cpu: { type: number, description: '0-1' }
+        mem_used: { type: integer }
+        mem_total: { type: integer }
+        disk_used: { type: integer }
+        disk_total: { type: integer }
+        sessions: { type: integer }
+
+    JoinToken:
+      type: object
+      required: [id, description, zone_id, labels, uses_left, expires_at, autoscale_id, created_by, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        description: { type: string }
+        zone_id: { type: string, format: uuid, description: Zone new hosts join }
+        labels: { $ref: '#/components/schemas/Labels' }
+        uses_left: { type: [integer, 'null'], description: 'null = any number' }
+        expires_at: { type: string, format: date-time }
+        autoscale_id: { type: [string, 'null'], format: uuid }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }
+
+    JoinTokenInput:
+      type: object
+      properties:
+        description: { type: string, maxLength: 200 }
+        zone_id: { type: string, format: uuid, description: 'Default: the default zone' }
+        labels: { $ref: '#/components/schemas/Labels' }
+        uses: { type: integer, minimum: 1, maximum: 1000, description: 'Left out: any number' }
+        expires_in_hours: { type: integer, minimum: 1, maximum: 8760, default: 24 }
+
+    JoinTokenCreated:
+      type: object
+      required: [id, token, manager, expires_at, command]
+      properties:
+        id: { type: string }
+        token: { type: string, description: 'wtj1.<id>.<secret>.<CA fingerprint>; shown once' }
+        manager: { type: string, description: Endpoint the agent dials }
+        expires_at: { type: string, format: date-time }
+        command: { type: string, description: docker run command that starts an agent with the token }
+
+    ZonePrepull:
+      type: string
+      enum: [all, selected, none]
+      description: 'Images hosts of the zone pull ahead of launches: every workspace, the workspaces in workspace_ids, or none'
+
+    Zone:
+      type: object
+      required: [id, name, description, public_url, session_domain, image_prepull, is_default, workspace_ids, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        public_url: { type: string, description: 'Origin of the zone''s manager replicas, e.g. https://eu.webtop.example.com (empty: the main public URL)' }
+        session_domain: { type: string, description: 'Session subdomains of the zone (secure mode; empty: the host of public_url, or the main session domain without one)' }
+        image_prepull: { $ref: '#/components/schemas/ZonePrepull' }
+        is_default: { type: boolean }
+        workspace_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Images pinned in the zone (image_prepull = selected)
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ZoneInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        public_url: { type: string }
+        session_domain: { type: string }
+        image_prepull: { $ref: '#/components/schemas/ZonePrepull' }
+        is_default: { type: boolean, description: 'true makes this the default zone (the previous default stops being it)' }
+        workspace_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    ZoneChoice:
+      type: object
+      required: [id, name, description, is_default]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        is_default: { type: boolean }
+
+    StagingConfig:
+      type: object
+      required: [id, workspace_id, workspace_name, zone_id, sessions, max_age_seconds, language, timezone, enabled, last_error, last_error_at, created_at, updated_at, staging, staged]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        workspace_name: { type: string }
+        zone_id: { type: [string, 'null'], format: uuid, description: 'Zone to stage in (null: any zone)' }
+        sessions: { type: integer, description: Staged sessions to keep ready }
+        max_age_seconds: { type: integer, description: 'Replace staged sessions older than this (0 = keep)' }
+        language: { type: string, description: 'Language staged sessions start with (empty: image default); users whose browser asks for another one get a fresh session' }
+        timezone: { type: string }
+        enabled: { type: boolean }
+        last_error: { type: string }
+        last_error_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        staging: { type: integer, description: Sessions starting now }
+        staged: { type: integer, description: Sessions ready to be claimed }
+
+    StagingInput:
+      type: object
+      properties:
+        workspace_id: { type: string, format: uuid, description: Required on create; cannot change }
+        zone_id: { type: [string, 'null'], format: uuid }
+        sessions: { type: integer, minimum: 0, maximum: 500 }
+        max_age_seconds: { type: integer, minimum: 0, description: '0 or at least 300' }
+        language: { type: string }
+        timezone: { type: string }
+        enabled: { type: boolean }
+
+    ProfileStorage:
+      type: object
+      required: [endpoint, region, bucket, access_key_id, secret_set, path_style, prefix, max_size_mb, exclude]
+      properties:
+        endpoint: { type: string, description: 'S3 endpoint URL (empty: AWS)' }
+        region: { type: string }
+        bucket: { type: string, description: 'Empty: roaming profiles are off' }
+        access_key_id: { type: string }
+        secret_set: { type: boolean }
+        path_style: { type: boolean, description: Path-style URLs (MinIO, SeaweedFS, Ceph) }
+        prefix: { type: string, description: 'Key prefix (default: profiles)' }
+        max_size_mb: { type: integer, description: 'Largest profile saved (default 2048); larger ones stay on their host' }
+        exclude:
+          type: array
+          items: { type: string }
+          description: Paths under /config left out of the archive
+
+    ProfileStorageInput:
+      type: object
+      properties:
+        endpoint: { type: string }
+        region: { type: string }
+        bucket: { type: string }
+        access_key_id: { type: string }
+        secret_access_key: { type: [string, 'null'], description: 'Left out: keep; null or empty: clear' }
+        path_style: { type: boolean }
+        prefix: { type: string }
+        max_size_mb: { type: integer, minimum: 0, maximum: 102400 }
+        exclude:
+          type: array
+          items: { type: string }
+
+    StorageFieldType:
+      type: string
+      enum: [string, password, select, bool, textarea]
+
+    StorageField:
+      type: object
+      required: [key, label, type, required, secret]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        help: { type: string }
+        type: { $ref: '#/components/schemas/StorageFieldType' }
+        required: { type: boolean }
+        secret: { type: boolean, description: 'Sent in `secrets`, never returned' }
+        default: { type: string }
+        options:
+          type: array
+          items: { type: string }
+
+    StorageKind:
+      type: object
+      required: [kind, label, description, rclone_type, provider_fields, mapping_fields]
+      properties:
+        kind: { type: string, description: 's3, webdav, nextcloud, gdrive, onedrive, dropbox' }
+        label: { type: string }
+        description: { type: string }
+        rclone_type: { type: string }
+        oauth:
+          type: object
+          description: Set for kinds that connect an account (OAuth)
+          required: [auth_url, token_url, scopes, pkce]
+          properties:
+            auth_url: { type: string }
+            token_url: { type: string }
+            scopes:
+              type: array
+              items: { type: string }
+            auth_params:
+              type: object
+              additionalProperties: { type: string }
+            pkce: { type: boolean }
+        provider_fields:
+          type: array
+          items: { $ref: '#/components/schemas/StorageField' }
+        mapping_fields:
+          type: array
+          items: { $ref: '#/components/schemas/StorageField' }
+
+    StorageKinds:
+      type: object
+      required: [kinds, redirect_uri]
+      properties:
+        kinds:
+          type: array
+          items: { $ref: '#/components/schemas/StorageKind' }
+        redirect_uri: { type: string, description: Register this redirect URI with OAuth clients }
+
+    StorageProvider:
+      type: object
+      required: [id, name, kind, description, enabled, config, user_mappable, read_only, default_target, created_at, updated_at, secrets_set, mappings]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string }
+        description: { type: string }
+        enabled: { type: boolean }
+        config:
+          type: object
+          additionalProperties: { type: string }
+        user_mappable: { type: boolean, description: Users may map it themselves (with the storage_user_mappings setting) }
+        read_only: { type: boolean, description: Every mapping of it is read-only }
+        default_target: { type: string, description: 'Folder mappings mount at by default, e.g. /config/Drive' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        secrets_set:
+          type: array
+          items: { type: string }
+          description: Secret fields that hold a value
+        mappings: { type: integer }
+
+    StorageProviderInput:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, description: Required on create; cannot change }
+        description: { type: string }
+        enabled: { type: boolean }
+        config:
+          type: object
+          additionalProperties: { type: string }
+        secrets:
+          type: object
+          additionalProperties: { type: string }
+          description: 'Secret fields to set; an empty value clears one, a left-out one keeps its value'
+        user_mappable: { type: boolean }
+        read_only: { type: boolean }
+        default_target: { type: string }
+
+    StorageScope:
+      type: string
+      enum: [user, group, workspace]
+
+    StorageMapping:
+      type: object
+      required: [id, provider_id, provider_name, provider_kind, scope, scope_id, name, target, read_only, config, enabled, created_by, created_at, updated_at, secrets_set, oauth, connected]
+      properties:
+        id: { type: string, format: uuid }
+        provider_id: { type: string, format: uuid }
+        provider_name: { type: string }
+        provider_kind: { type: string }
+        scope: { $ref: '#/components/schemas/StorageScope' }
+        scope_id: { type: string, format: uuid }
+        name: { type: string }
+        target: { type: string, description: 'Folder inside the desktop, e.g. /config/Drive; templates such as {username} are expanded' }
+        read_only: { type: boolean }
+        config:
+          type: object
+          additionalProperties: { type: string }
+        enabled: { type: boolean }
+        created_by: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        secrets_set:
+          type: array
+          items: { type: string }
+        oauth: { type: boolean, description: The provider connects an account (Connect button) }
+        connected: { type: boolean, description: An account is connected }
+
+    StorageMappingInput:
+      type: object
+      properties:
+        provider_id: { type: string, format: uuid, description: Required on create }
+        scope: { $ref: '#/components/schemas/StorageScope' }
+        scope_id: { type: string, format: uuid }
+        name: { type: string }
+        target: { type: string, description: "Empty: the provider's default target, else /config/<name>" }
+        read_only: { type: boolean }
+        config:
+          type: object
+          additionalProperties: { type: string }
+        secrets:
+          type: object
+          additionalProperties: { type: string }
+        enabled: { type: boolean }
+
+    OAuthStart:
+      type: object
+      required: [auth_url]
+      properties:
+        auth_url: { type: string, description: Open in the browser (same tab) }
+
+    MyStorage:
+      type: object
+      required: [allowed, max_mappings, providers, mappings, assigned]
+      properties:
+        allowed: { type: boolean, description: The user may add storage mappings }
+        max_mappings: { type: integer }
+        providers:
+          type: array
+          items:
+            type: object
+            required: [id, name, kind, kind_label, description, read_only, default_target, oauth, fields]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              kind: { type: string }
+              kind_label: { type: string }
+              description: { type: string }
+              read_only: { type: boolean }
+              default_target: { type: string }
+              oauth: { type: boolean }
+              fields:
+                type: array
+                items: { $ref: '#/components/schemas/StorageField' }
+        mappings:
+          type: array
+          items: { $ref: '#/components/schemas/StorageMapping' }
+        assigned:
+          type: array
+          description: Mappings the user's groups give them
+          items:
+            type: object
+            required: [name, provider, target, read_only]
+            properties:
+              name: { type: string }
+              provider: { type: string }
+              target: { type: string }
+              read_only: { type: boolean }
+
+    AutoscaleField:
+      type: object
+      required: [key, label, type, required, secret]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        help: { type: string }
+        type: { type: string, enum: [string, int, bool, password, textarea, select, list] }
+        required: { type: boolean }
+        secret: { type: boolean }
+        default: {}
+        options:
+          type: array
+          items: { type: string }
+
+    AutoscaleKind:
+      type: object
+      required: [kind, label, description, fields]
+      properties:
+        kind: { type: string, enum: [hetzner, proxmox] }
+        label: { type: string }
+        description: { type: string }
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/AutoscaleField' }
+
+    AutoscaleProvider:
+      type: object
+      required: [id, name, kind, config, created_at, updated_at, secrets_set]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [hetzner, proxmox] }
+        config:
+          type: object
+          additionalProperties: true
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        secrets_set:
+          type: array
+          items: { type: string }
+
+    AutoscaleProviderInput:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [hetzner, proxmox], description: Required on create; cannot change }
+        config:
+          type: object
+          additionalProperties: true
+        secrets:
+          type: object
+          additionalProperties: { type: string }
+
+    AutoscaleConfig:
+      type: object
+      required: [id, name, zone_id, provider_id, enabled, min_hosts, max_hosts, standby_slots, slots_per_host, scale_down_delay_seconds, boot_timeout_seconds, host_labels, agent_image, name_prefix, last_action, last_action_at, last_error, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        zone_id: { type: string, format: uuid }
+        provider_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        min_hosts: { type: integer }
+        max_hosts: { type: integer }
+        standby_slots: { type: integer, description: Free session slots to keep in the zone }
+        slots_per_host: { type: integer, description: Sessions one new host takes }
+        scale_down_delay_seconds: { type: integer, description: How long a host stays empty before it is removed }
+        boot_timeout_seconds: { type: integer, description: A host whose agent has not connected by then is deleted }
+        host_labels: { $ref: '#/components/schemas/Labels' }
+        agent_image: { type: string, description: 'Empty: the manager''s agent image' }
+        name_prefix: { type: string }
+        last_action: { type: string }
+        last_action_at: { type: [string, 'null'], format: date-time }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AutoscaleConfigInput:
+      type: object
+      properties:
+        name: { type: string }
+        zone_id: { type: string, format: uuid }
+        provider_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        min_hosts: { type: integer, minimum: 0, maximum: 1000 }
+        max_hosts: { type: integer, minimum: 1, maximum: 1000 }
+        standby_slots: { type: integer, minimum: 0, maximum: 10000 }
+        slots_per_host: { type: integer, minimum: 1, maximum: 1000 }
+        scale_down_delay_seconds: { type: integer, minimum: 60, maximum: 604800 }
+        boot_timeout_seconds: { type: integer, minimum: 60, maximum: 7200 }
+        host_labels: { $ref: '#/components/schemas/Labels' }
+        agent_image: { type: string }
+        name_prefix: { type: string }
+
+    AutoscaleInstance:
+      type: object
+      required: [id, name, status, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string }
+        ip: { type: string }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        created_at: { type: string, format: date-time }
+
+    AutoscalePreview:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        error: { type: string }
+        decision:
+          type: object
+          required: [create, reasons]
+          properties:
+            create: { type: integer, description: Hosts it would create }
+            remove:
+              type: array
+              items: { type: string }
+              description: Hosts it would remove
+            reasons:
+              type: array
+              items: { type: string }
+        instances:
+          type: array
+          items: { $ref: '#/components/schemas/AutoscaleInstance' }
+
+    NoHostRejection:
+      type: object
+      required: [host_id, name, reason]
+      properties:
+        host_id: { type: string }
+        name: { type: string }
+        reason: { type: string }
+
+    ProfileStorageKind:
+      type: string
+      enum: [host, s3]
+      description: 'Where persistent profiles live: a volume on the host that ran the session (sessions return to it), or the profile bucket (roaming: restored on any host, saved on stop)'

@@ -58,11 +58,22 @@ services:
       WEBTOPUI_GLUETUN_IMAGE: ${WEBTOPUI_GLUETUN_IMAGE:-qmcgaw/gluetun:v3.41.3}
       WEBTOPUI_USAGE_TIMEZONE: ${WEBTOPUI_USAGE_TIMEZONE:-UTC}
       WEBTOPUI_METRICS_TOKEN: ${WEBTOPUI_METRICS_TOKEN:-}
+      # Phase 4: host agents, zones and manager replicas (docs/install.md).
+      WEBTOPUI_CLUSTER_LISTEN: ":8444"
+      WEBTOPUI_CLUSTER_ADVERTISE: ${WEBTOPUI_CLUSTER_ADVERTISE:-}
+      WEBTOPUI_REPLICA_ID: ${WEBTOPUI_REPLICA_ID:-}
+      WEBTOPUI_ZONE: ${WEBTOPUI_ZONE:-}
+      WEBTOPUI_LOCAL_DOCKER: ${WEBTOPUI_LOCAL_DOCKER:-true}
+      WEBTOPUI_LOCAL_HOST_NAME: ${WEBTOPUI_LOCAL_HOST_NAME:-}
+      WEBTOPUI_AGENT_IMAGE: ${WEBTOPUI_AGENT_IMAGE:-webtopui:latest}
       TZ: ${TZ:-UTC}
     ports:
       # HTTPS (or HTTP when WEBTOPUI_TLS_MODE=off behind your own proxy).
       # All addresses (IPv4 and IPv6) unless WEBTOPUI_BIND names one.
       - "${WEBTOPUI_BIND:+${WEBTOPUI_BIND:-}:}${WEBTOPUI_PORT:-443}:8080"
+      # Agent endpoint (mutual TLS). Loopback only unless WEBTOPUI_AGENT_BIND
+      # opens it to the hosts that run agents.
+      - "${WEBTOPUI_AGENT_BIND:-127.0.0.1}:${WEBTOPUI_AGENT_PORT:-8444}:8444"
     volumes:
       # The manager creates session containers through the Docker API.
       - /var/run/docker.sock:/var/run/docker.sock

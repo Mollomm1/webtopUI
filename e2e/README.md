@@ -55,6 +55,7 @@ it at a production install.**
 | `tests/session.spec.ts` | Phase 1 exit criterion: install, launch, stream, policy lock, resume from a second device, delete; isolation between users; one session per persistent profile |
 | `tests/teams.spec.ts` | Phase 2: sharing with a second user and a guest link, then revocation (including the desktops' audit events); TOTP, security key (Chromium virtual authenticator) and recovery-code sign-in; an API key launching, opening and destroying a session for a user; idle disconnect (takes about 1.5 min) |
 | `tests/security.spec.ts` | Phase 3 console: a deny-by-default web filter with a custom category, its URL test and a group applying it; a proxy egress gateway and its check; a log forwarding sink; reports and CSV export; recordings and their storage test. Everything it creates is deleted afterwards |
+| `tests/scaleout.spec.ts` | Phase 4 console: drain and reactivate a host, a join token and its agent command, a zone, a staging pool and a launch it serves in under 3 s, a WebDAV storage provider with a read-only group mapping, the roaming-profile bucket test, and an autoscaling config whose preview runs against a closed local port (no cloud is contacted). Works on a single host; everything it creates is deleted afterwards |
 | `tests/load.spec.ts` | The load test below (skipped unless `WEBTOPUI_E2E_LOAD` is set) |
 
 `teams.spec.ts` needs the workspace that `session.spec.ts` installs; run the

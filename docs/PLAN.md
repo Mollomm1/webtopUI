@@ -129,7 +129,7 @@ Priority: **M** = must for parity, **S** = should, **C** = could. Phase numbers 
 | Idle disconnect | The gateway classifies client input on the desktop WebSocket (spike S6, ADR 0016). | S | 2 |
 | Session sharing (view-only / full control) | Selkies secure mode: the gateway mints per-participant tokens (`controller` / `viewer`) and can revoke them | M | 2 |
 | Admin shadowing | Admin gets a viewer (or controller) token for any session | S | 2 |
-| Session staging (pre-warmed pool) | Pool of generic containers; assigned on request; same incompatibilities as Kasm (no per-user mounts) | S | 4 |
+| Session staging (pre-warmed pool) | Pools per workspace (and zone) built without a user; a launch takes one over when the container it would build has the same fingerprint. Same incompatibilities as Kasm: no persistent profile, per-user mounts, watermark or recording ([ADR 0026](adr/0026-session-staging.md)) | S | 4 (done) |
 | Casting (`/cast/<key>`, anonymous, rate limit, captcha, referrer, valid-until) | Cast configs with anonymous ephemeral users | S | 5 |
 | Session history | Sessions table and events | M | 2 |
 | Thumbnails / screenshots | Selkies computer-use API screenshot (per-session token only the manager knows), downscaled and cached 20 s ([ADR 0020](adr/0020-session-recording.md)) | C | 3 (done) |
@@ -167,24 +167,24 @@ All of these map to Selkies env vars with `|locked` (§6.5).
 ### 4.5 Infrastructure & scale
 | Kasm feature | Approach | Pri | Phase |
 |---|---|---|---|
-| Agents (Docker hosts) | `webtopui-agent` binary per host, which dials the manager over mTLS (NAT-friendly) | M | 4 |
-| Zones / deployment zones / zone selection | Zone = set of agents and a gateway; user or group zone preference | S | 4 |
-| Load balancing / placement | Scheduler: filter (labels, GPU, image present, capacity) then score (least-loaded or bin-pack) | M | 4 |
-| Drain server | Agent `draining` state | M | 4 |
-| Image pre-pull | Agent keeps "pinned" images pulled, with digest tracking | S | 4 |
-| Autoscaling (AWS/Azure/GCP/DO/OCI/vSphere/Proxmox/…) | Provider plugin interface. Proxmox and Hetzner first, cloud providers after. | C | 4–5 |
+| Agents (Docker hosts) | `webtopui-agent` (the manager image) per host dials every manager replica over mutual TLS (NAT-friendly), enrolled with a join token; the manager drives Docker through a filtered Engine API in an HTTP/2 tunnel, and the agent relays streams, proxy, DNS and webhooks ([ADR 0024](adr/0024-host-agents-tunnel-and-pki.md)) | M | 4 (done) |
+| Zones / deployment zones / zone selection | Zone = set of hosts, optionally with its own public URL and session domain (zone gateway); zone preference by policy, by the user when allowed, or by the replica ([ADR 0025](adr/0025-scheduler-zones-and-zone-gateways.md)) | S | 4 (done) |
+| Load balancing / placement | Scheduler: filter (state, zone, labels, GPU, runtime, capacity, overcommit) then rank (zone, image present, least-loaded or bin-pack) ([ADR 0025](adr/0025-scheduler-zones-and-zone-gateways.md)) | M | 4 (done) |
+| Drain server | Host states `active`, `draining`, `disabled`; revoke and delete | M | 4 (done) |
+| Image pre-pull | The leader pulls workspace images by digest on every host of a zone (`all`, `selected` or `none`) | S | 4 (done) |
+| Autoscaling (AWS/Azure/GCP/DO/OCI/vSphere/Proxmox/…) | Provider interface. Hetzner Cloud and Proxmox VE built; cloud providers after ([ADR 0030](adr/0030-autoscaling-providers.md)). | C | 4 (Hetzner, Proxmox), 5 |
 | Connection proxies | The gateway is the connection proxy. Add `guacd` for RDP/VNC/SSH. | M | 1 / 5 |
-| GPU (count, DRI3/EGL, VAAPI/NVENC) | Per-agent GPU inventory; `/dev/dri/renderD*` and NVIDIA device allocation; `DRINODE`/`DRI_NODE` | S | 2 (single host), 4 (scheduled) |
+| GPU (count, DRI3/EGL, VAAPI/NVENC) | Per-host GPU inventory from the agent heartbeat; `/dev/dri/renderD*` and NVIDIA device allocation; `DRINODE`/`DRI_NODE`; sessions per GPU as a scheduling limit | S | 2 (single host), 4 (scheduled, done) |
 | Kubernetes | Out of scope: Docker only (see §2) | — | — |
-| HA manager | Stateless manager replicas plus Postgres | S | 4 |
+| HA manager | Stateless manager replicas plus Postgres; leader elected with an advisory lock; replicas talk over `LISTEN`/`NOTIFY` ([ADR 0029](adr/0029-ha-manager-replicas-and-leader-election.md)) | S | 4 (done) |
 
 ### 4.6 Storage & persistence
 | Kasm feature | Approach | Pri | Phase |
 |---|---|---|---|
-| Persistent profiles (volume path or S3) | Per user and workspace `/config` volume (local). S3 mode: tar+zstd sync on stop and restore on start, for roaming across hosts. | M (local) | 1 (local), 4 (S3) |
+| Persistent profiles (volume path or S3) | Per user and workspace `/config` volume (local). S3 mode: a `tar.gz` uploaded on stop and end, restored before start on another host; the volume on the last host is a cache ([ADR 0027](adr/0027-roaming-profiles-in-s3.md)). | M (local) | 1 (local), 4 (S3, done) |
 | Enforce workspace persistent profile / user opt-in / reset profile | Settings and a "reset profile" action | S | 2 |
-| Storage providers (cloud drives) | rclone on the agent host, with per-user config (encrypted at rest), bind-mounted into the session. Avoids FUSE privileges in the container. | S | 4 |
-| `allow_user_storage_mapping`, max mappings, read-only | Group settings | S | 4 |
+| Storage providers (cloud drives) | An rclone sidecar per mapping on the session's host (S3, WebDAV, Nextcloud, Google Drive, OneDrive, Dropbox), with sealed config and OAuth tokens, its FUSE mount propagated into the session. Avoids FUSE privileges in the desktop container ([ADR 0028](adr/0028-storage-providers-rclone-sidecars.md)). | S | 4 (done) |
+| `allow_user_storage_mapping`, max mappings, read-only | Policy keys `storage_mappings`, `storage_user_mappings`, `storage_max_user_mappings`, `storage_read_only` | S | 4 (done) |
 
 ### 4.7 Network security
 | Kasm feature | Approach | Pri | Phase |
@@ -201,7 +201,7 @@ All of these map to Selkies env vars with `|locked` (§6.5).
 | Logging / SIEM (syslog, Splunk HEC, HTTP) | Unified audit stream (our events and Selkies audit webhook) with pluggable sinks, delivered at least once from cursors ([ADR 0021](adr/0021-siem-forwarding.md)) | S | 3 (done) |
 | Dashboard & reports (usage, top images, concurrent sessions) | Admin dashboard; usage (per user, workspace, image, group, day) and concurrency reports with CSV export; Prometheus `/metrics` | S | 2 (basic), 3 (done) |
 | Usage limits (hours per day/week/month/total) | Running-time spans per session; limits per user or shared group pool; enforced at launch, start and resume, and by stopping sessions over the limit ([ADR 0022](adr/0022-usage-accounting-and-limits.md)) | S | 3 (done) |
-| System metrics (agent CPU/mem/disk) | Agent heartbeat; Prometheus | S | 4 |
+| System metrics (agent CPU/mem/disk) | Agent heartbeat; per-minute history for 7 days; Prometheus `webtopui_host_*` and `webtopui_replica_*` | S | 4 (done) |
 | Branding (logo, colors, login page, title, notice/banner) | Theme settings; `TITLE` env in sessions | S | 2 |
 | Login notice, CAPTCHA, same-site cookie policy, session lifetime | Server settings | C | 2 |
 
@@ -227,12 +227,12 @@ All of these map to Selkies env vars with `|locked` (§6.5).
                          │   - /api/v1      → API         │  activity tracking, sharing tokens
                          │   - <sid>.desk.* → session WS  │
                          └──────┬──────────────────┬──────┘
-                                │                  │ (Phase 4: via agent tunnel)
+                                │                  │ (via agent tunnel)
                   ┌─────────────▼──────┐   ┌───────▼────────────────────┐
                   │  Manager / API     │   │  Agent (per Docker host)   │
-                  │  - users, groups,  │◄──┤  - Docker Engine API       │
-                  │    policies, RBAC  │gRPC  - image pulls, GPU inv.   │
-                  │  - scheduler       │mTLS  - recorder, rclone mounts │
+                  │  - users, groups,  │◄──┤  - filtered Docker API     │
+                  │    policies, RBAC  │h2    - heartbeat, GPU inv.     │
+                  │  - scheduler       │mTLS  - proxy/DNS/webhook relay │
                   │  - reaper, audit   │   │  - stream relay to gateway │
                   └─────────┬──────────┘   └───────┬────────────────────┘
                             │                      │
@@ -252,11 +252,13 @@ All of these map to Selkies env vars with `|locked` (§6.5).
   - Gateway: reverse proxy (HTTP and WebSocket) to session containers. Every
     session request is authorized against the user's session cookie, or a share
     token, and the session's ACL.
-- **`webtopui-agent`** (Phase 4) is the same codebase built as a different binary. It
-  runs on each Docker host and connects outward to the manager (gRPC over mTLS,
-  enrolled with a join token). It carries container lifecycle commands, stats,
-  GPU inventory, image cache state, and a multiplexed stream relay so the gateway
-  never needs routable access to session networks.
+- **`webtopui-agent`** (Phase 4) is the same codebase and image, started as
+  `webtopui agent`. It runs on each Docker host and connects outward to every
+  manager replica (mutual TLS, enrolled with a join token). It reports stats,
+  GPU inventory and image cache state, exposes a filtered Docker Engine API and
+  TCP streams to sessions over a multiplexed tunnel, so the gateway never needs
+  routable access to session networks, and relays the sessions' proxy, DNS and
+  webhook traffic back to the manager ([ADR 0024](adr/0024-host-agents-tunnel-and-pki.md)).
 - **PostgreSQL**: all state. Docker labels act as a second source of truth
   for reconciliation.
 - **Frontend**: React + TypeScript + Vite SPA (user dashboard and admin console).
@@ -280,6 +282,14 @@ As built in v0.1:
   ([ADR 0009](adr/0009-hand-written-sql-and-goose.md)).
 - **UI components.** Tailwind with a few in-house components instead of
   shadcn/ui.
+
+As built in v0.6:
+- **Agent RPC.** HTTP/2 inside a TLS 1.3 connection the agent opens and
+  upgrades (`webtopui-tunnel/1`), with the manager as the HTTP/2 client,
+  instead of gRPC. The manager's existing Docker client and reverse proxy
+  work through it unchanged
+  ([ADR 0024](adr/0024-host-agents-tunnel-and-pki.md); relay cost:
+  [spikes/s8-relay.md](spikes/s8-relay.md)).
 
 ### 5.3 Session routing (security-critical)
 Session containers run code the user controls, often with sudo. A user who can
@@ -349,8 +359,8 @@ profiles(id, user_id, workspace_id, backend[volume|s3], location, size_bytes, la
 mappings(id, scope, scope_id, kind[volume|file|storage], spec jsonb)
 api_keys(id, name, key_hash, role_id, expires_at, last_used_at)
 auth_providers(id, kind[oidc|saml|ldap], config_enc jsonb, enabled)
-agents(id, zone_id, name, state[online|draining|offline], labels, capacity jsonb, gpus jsonb, version)  -- P4
-zones(id, name, gateway_url, …)                                                                       -- P4
+hosts(id, kind[local|agent], zone_id, name, state[active|draining|disabled], labels, limits, status jsonb, version)  -- P4
+zones(id, name, public_url, session_domain, image_prepull, is_default)                                -- P4
 staging_configs, cast_configs, web_filter_policies, egress_gateways, recordings, usage_ledger         -- P3–5
 audit_log(id, ts, actor, action, target, ip, data jsonb)
 ```
@@ -376,6 +386,11 @@ requested → scheduling → pulling → creating → starting → ready ⇄ (pa
   backup signal.
 - The reaper enforces `session_time_limit`, `keepalive_expiration` (action:
   delete/stop/pause), `idle_disconnect`, and usage limits.
+- As built: there is no separate `scheduling` state; the host is chosen while
+  the session is `requested`. Staged sessions (Phase 4,
+  [ADR 0026](adr/0026-session-staging.md)) are built without a user in
+  `staging`, wait in `staged`, and continue at `starting` when a user claims
+  one.
 
 ### 6.4 Policy resolution
 - A **settings registry** in code declares every key: type, default, scope(s) where
@@ -445,11 +460,12 @@ The Kasm shim (`/api/public/request_kasm`, `get_kasm_status`, `destroy_kasm`, `k
 | S7 | Can the gateway serve a pinned Selkies web client while the container serves only WS and API? | Trusted-client PoC |
 | R1 | Upstream churn: Selkies variables renamed between versions (e.g. legacy `SELKIES_CLIPBOARD_ENABLED`). | Pin image digests; translator tests per image version in CI |
 | R2 | Resource cost: Selkies with software encoding is CPU-heavy. | Benchmark sessions per core; GPU encode path; document sizing |
-| R3 | Multi-host stream relay adds latency. | Benchmark relay vs. direct overlay (WireGuard mesh) in Phase 4 |
+| R3 | Multi-host stream relay adds latency. | Done as spike S8 in Phase 4: the agent tunnel adds about 0.2 ms at p50 over a WireGuard mesh ([spikes/s8-relay.md](spikes/s8-relay.md)) |
 
 Results are in [spikes/README.md](spikes/README.md). S1 to S4 and S6 are
 done (S2, the S4 lifecycle part and S6 in Phase 2). S5 and S7 are deferred to
-the phases that need them (recording, path-mode hardening).
+the phases that need them (recording, path-mode hardening). S8, the relay
+benchmark for R3, ran in Phase 4.
 
 ---
 

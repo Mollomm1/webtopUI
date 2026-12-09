@@ -13,3 +13,4 @@ them, so they are answered against the Selkies version current at that time.
 | [S5](s5-recording.md) | Recording | **Done** (Phase 3): Selkies 2.3's own recorder (`/record_start`, fragmented MP4, video only, damage-driven) through the computer-use API; segments copied out with the Docker archive API |
 | [S6](s6-idle.md) | Input-idle detection | **Done** (Phase 2): the gateway classifies client→server WebSocket messages; input prefixes are known and stable |
 | S7 | Gateway-served pinned Selkies client | Deferred. Subdomain routing (ADR 0004) removes the risk it addresses; S7 matters only for hardening path mode |
+| [S8](s8-relay.md) | Stream relay through the agent tunnel vs a WireGuard mesh | **Done** (Phase 4): the tunnel + gateway adds ~0.2 ms p50 over raw WireGuard and carries ~1 Gbit/s per connection; a mesh needs per-host session pools and Docker firewall exceptions on every host. Streams go through the tunnel |

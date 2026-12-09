@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { AlertTriangle, Download, ExternalLink, Library, Pencil, Plus, RefreshCcw, SearchCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, Library, Pencil, Plus, RefreshCcw, SearchCheck, Timer, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useCheckWorkspaceUpdate, useDeleteWorkspace, useGroups, usePullWorkspace, useWorkspaces } from '@/api/admin';
 import type { Workspace } from '@/api/types';
@@ -65,22 +65,33 @@ export function WorkspacesPage() {
         title="Workspaces"
         description="Images users can launch. Install from the built-in registry or add any Selkies-based image."
         actions={
-          canManage && (
           <>
-            <Link to="/admin/workspaces/registry" className={buttonVariants()} data-testid="workspace-add-registry">
-              <Library aria-hidden />
-              Add from registry
-            </Link>
             <Link
-              to="/admin/workspaces/new"
+              to="/admin/workspaces/staging"
               className={buttonVariants({ variant: 'outline' })}
-              data-testid="workspace-add-custom"
+              title="Sessions started ahead of demand"
+              data-testid="workspace-staging"
             >
-              <Plus aria-hidden />
-              Add custom image or link
+              <Timer aria-hidden />
+              Staging
             </Link>
+            {canManage && (
+              <>
+                <Link to="/admin/workspaces/registry" className={buttonVariants()} data-testid="workspace-add-registry">
+                  <Library aria-hidden />
+                  Add from registry
+                </Link>
+                <Link
+                  to="/admin/workspaces/new"
+                  className={buttonVariants({ variant: 'outline' })}
+                  data-testid="workspace-add-custom"
+                >
+                  <Plus aria-hidden />
+                  Add custom image or link
+                </Link>
+              </>
+            )}
           </>
-          )
         }
       />
       <ErrorAlert error={workspaces.error} onRetry={() => void workspaces.refetch()} className="mb-4" />

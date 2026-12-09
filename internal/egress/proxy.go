@@ -61,8 +61,74 @@ func (s *Service) startProxy() error {
 			s.log.Error("egress proxy stopped", "err", err)
 		}
 	}()
+	s.relayLn = newChanListener(ln.Addr())
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		_ = s.proxySrv.Serve(s.relayLn)
+	}()
 	return nil
 }
+
+// RelayProxy serves a proxy connection a webtopUI agent relayed from a
+// session on another Docker host; conn.RemoteAddr is the session's address.
+func (s *Service) RelayProxy(conn net.Conn, hostID string) {
+	if s.relayLn == nil {
+		_ = conn.Close()
+		return
+	}
+	ap, _ := netip.ParseAddrPort(conn.RemoteAddr().String())
+	sess := s.sessionAt(hostID, ap.Addr())
+	if sess == nil {
+		reject(conn, http.StatusForbidden, "this address may not use the webtopUI egress proxy")
+		return
+	}
+	tc := &trackedConn{Conn: conn, sess: sess}
+	if !sess.track(tc) {
+		reject(conn, http.StatusServiceUnavailable, "too many connections")
+		return
+	}
+	if !s.relayLn.deliver(tc) {
+		_ = tc.Close()
+	}
+}
+
+// chanListener hands relayed connections to an http.Server.
+type chanListener struct {
+	addr net.Addr
+	ch   chan net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func newChanListener(addr net.Addr) *chanListener {
+	return &chanListener{addr: addr, ch: make(chan net.Conn), done: make(chan struct{})}
+}
+
+func (l *chanListener) deliver(c net.Conn) bool {
+	select {
+	case l.ch <- c:
+		return true
+	case <-l.done:
+		return false
+	}
+}
+
+func (l *chanListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *chanListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *chanListener) Addr() net.Addr { return l.addr }
 
 // guardListener only hands registered sessions' connections to the HTTP
 // server, at most maxConnsPerSession at a time per session. Others get a

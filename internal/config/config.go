@@ -60,6 +60,7 @@ type Config struct {
 	Egress    EgressConfig    `yaml:"egress"`
 	Usage     UsageConfig     `yaml:"usage"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
+	Cluster   ClusterConfig   `yaml:"cluster"`
 
 	// Derived, filled by Validate.
 	Public        *url.URL       `yaml:"-"`
@@ -152,6 +153,32 @@ type DockerConfig struct {
 	BindMountRoots []string `yaml:"bind_mount_roots" env:"WEBTOPUI_BIND_MOUNT_ROOTS"`
 }
 
+// ClusterConfig is the scale-out part of a manager replica (ADR 0024).
+type ClusterConfig struct {
+	// AgentListen is the TLS endpoint agents connect to (enrollment,
+	// heartbeats, the tunnel). Empty disables agents.
+	AgentListen string `yaml:"agent_listen" env:"WEBTOPUI_CLUSTER_LISTEN"`
+	// AgentAdvertise is the host:port agents dial to reach this replica.
+	// Defaults to the host name of the public URL and the listen port.
+	AgentAdvertise string `yaml:"agent_advertise" env:"WEBTOPUI_CLUSTER_ADVERTISE"`
+	// ReplicaID names this replica ("" = generated and kept in the data dir).
+	ReplicaID string `yaml:"replica_id" env:"WEBTOPUI_REPLICA_ID"`
+	// Zone is the name or ID of the zone this replica prefers after the
+	// user's choice and the zone policy ("" = no preference).
+	Zone string `yaml:"zone" env:"WEBTOPUI_ZONE"`
+	// LocalDocker runs sessions on the manager's own Docker host too. Turn
+	// it off on replicas that should only manage agents.
+	LocalDocker bool `yaml:"local_docker" env:"WEBTOPUI_LOCAL_DOCKER"`
+	// LocalHostName is the name of the local Docker host in the host list.
+	LocalHostName string `yaml:"local_host_name" env:"WEBTOPUI_LOCAL_HOST_NAME"`
+	// StorageRoot is where storage mounts appear on the local Docker host;
+	// it must be on a shared mount (/run is on systemd hosts).
+	StorageRoot string `yaml:"storage_root" env:"WEBTOPUI_STORAGE_ROOT"`
+	// AgentImage is the image join commands and autoscaled hosts run the
+	// agent from; agents must be able to pull it (or have it already).
+	AgentImage string `yaml:"agent_image" env:"WEBTOPUI_AGENT_IMAGE"`
+}
+
 type BootstrapConfig struct {
 	// When both are set and no user exists, this admin is created at start.
 	AdminUsername string `yaml:"admin_username" env:"WEBTOPUI_ADMIN_USERNAME"`
@@ -198,6 +225,12 @@ func Default() *Config {
 			GluetunImage: DefaultGluetunImage,
 		},
 		Usage: UsageConfig{Timezone: "UTC"},
+		Cluster: ClusterConfig{
+			AgentListen: ":8444",
+			LocalDocker: true,
+			StorageRoot: "/run/webtopui/storage",
+			AgentImage:  "webtopui:latest",
+		},
 		Security: SecurityConfig{
 			PasswordMinLength: 10,
 			LockoutThreshold:  5,
@@ -411,6 +444,22 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("webhook_listen %q uses the same port as listen or tls.http_listen", c.WebhookListen)
 		}
 	}
+	if c.Cluster.AgentListen != "" {
+		if _, p, err := net.SplitHostPort(c.Cluster.AgentListen); err != nil || p == "" {
+			return fmt.Errorf("cluster.agent_listen must be host:port or :port, got %q", c.Cluster.AgentListen)
+		}
+	}
+	if c.Cluster.AgentAdvertise != "" {
+		if h, p, err := net.SplitHostPort(c.Cluster.AgentAdvertise); err != nil || h == "" || p == "" {
+			return fmt.Errorf("cluster.agent_advertise must be host:port, got %q", c.Cluster.AgentAdvertise)
+		}
+	}
+	if c.Cluster.ReplicaID != "" && !validName(c.Cluster.ReplicaID) {
+		return fmt.Errorf("cluster.replica_id may only contain a-z, 0-9 and -")
+	}
+	if r := c.Cluster.StorageRoot; !strings.HasPrefix(r, "/") || strings.Count(strings.TrimSuffix(r, "/"), "/") < 2 {
+		return fmt.Errorf("cluster.storage_root must be an absolute directory at least two levels deep, got %q", r)
+	}
 	for _, r := range c.Docker.BindMountRoots {
 		if !strings.HasPrefix(r, "/") || r == "/" {
 			return fmt.Errorf("docker.bind_mount_roots: %q must be an absolute directory other than /", r)
@@ -419,7 +468,7 @@ func (c *Config) Validate() error {
 	ports := map[string]string{}
 	port := func(addr string) string { _, p, _ := net.SplitHostPort(addr); return p }
 	for name, addr := range map[string]string{"listen": c.Listen, "tls.http_listen": c.TLS.HTTPListen,
-		"webhook_listen": c.WebhookListen, "egress.listen": c.Egress.Listen} {
+		"webhook_listen": c.WebhookListen, "egress.listen": c.Egress.Listen, "cluster.agent_listen": c.Cluster.AgentListen} {
 		if addr == "" {
 			continue
 		}

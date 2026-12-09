@@ -71,22 +71,54 @@ func New(ctx context.Context, host string) (*Client, error) {
 	default:
 		return nil, fmt.Errorf("docker host %q: unsupported scheme (use unix:// or tcp://)", host)
 	}
+	if err := c.negotiate(ctx); err != nil {
+		return nil, fmt.Errorf("docker: cannot reach daemon at %s: %w", host, err)
+	}
+	return c, nil
+}
+
+// NewWithDial makes a client whose connections come from dial, for a daemon
+// reached through an agent tunnel. Every request opens a new stream, so
+// the transport keeps no idle connections.
+func NewWithDial(ctx context.Context, dial func(ctx context.Context) (net.Conn, error)) (*Client, error) {
+	tr := &http.Transport{
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
+		DisableKeepAlives: true,
+	}
+	c := &Client{http: &http.Client{Transport: tr}, base: "http://docker"}
+	if err := c.negotiate(ctx); err != nil {
+		return nil, fmt.Errorf("docker: cannot reach remote daemon: %w", err)
+	}
+	return c, nil
+}
+
+// NewWithTransport makes a client that sends requests through rt (already
+// versioned paths are not assumed; the API version is negotiated).
+func NewWithTransport(ctx context.Context, rt http.RoundTripper, base string) (*Client, error) {
+	c := &Client{http: &http.Client{Transport: rt}, base: base}
+	if err := c.negotiate(ctx); err != nil {
+		return nil, fmt.Errorf("docker: cannot reach remote daemon: %w", err)
+	}
+	return c, nil
+}
+
+func (c *Client) negotiate(ctx context.Context) error {
 	var v struct {
 		APIVersion    string `json:"ApiVersion"`
 		MinAPIVersion string `json:"MinAPIVersion"`
 		Version       string `json:"Version"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/version", nil, nil, &v); err != nil {
-		return nil, fmt.Errorf("docker: cannot reach daemon at %s: %w", host, err)
+		return err
 	}
 	c.version = maxAPIVersion
 	if versionLess(v.APIVersion, maxAPIVersion) {
 		c.version = v.APIVersion
 	}
 	if versionLess(c.version, "1.41") {
-		return nil, fmt.Errorf("docker: API %s is too old (need Docker 20.10+)", c.version)
+		return fmt.Errorf("docker: API %s is too old (need Docker 20.10+)", c.version)
 	}
-	return c, nil
+	return nil
 }
 
 func versionLess(a, b string) bool {
@@ -187,6 +219,8 @@ type Info struct {
 	NCPU            int    `json:"NCPU"`
 	MemTotal        int64  `json:"MemTotal"`
 	Name            string `json:"Name"`
+	// ContainersRunning counts running containers.
+	ContainersRunning int `json:"ContainersRunning"`
 	// Runtimes are the OCI runtimes registered with the daemon, by name
 	// ("runc", and "nvidia" once the NVIDIA Container Toolkit configured it).
 	Runtimes map[string]json.RawMessage `json:"Runtimes"`
@@ -213,6 +247,20 @@ type Image struct {
 		WorkingDir   string              `json:"WorkingDir"`
 		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
 	} `json:"Config"`
+}
+
+// ImageSummary is one entry of the image list.
+type ImageSummary struct {
+	ID          string   `json:"Id"`
+	RepoTags    []string `json:"RepoTags"`
+	RepoDigests []string `json:"RepoDigests"`
+	Size        int64    `json:"Size"`
+}
+
+// ImageList lists the images present on the daemon.
+func (c *Client) ImageList(ctx context.Context) ([]ImageSummary, error) {
+	var out []ImageSummary
+	return out, c.do(ctx, http.MethodGet, "/images/json", nil, nil, &out)
 }
 
 func (c *Client) ImageInspect(ctx context.Context, ref string) (*Image, error) {
@@ -312,6 +360,9 @@ type Mount struct {
 // BindOptions of a bind mount. CreateMountpoint creates a missing host directory (API 1.42+).
 type BindOptions struct {
 	CreateMountpoint bool `json:"CreateMountpoint,omitempty"`
+	// Propagation is the bind's mount propagation (rprivate by default;
+	// rshared for the rclone sidecar's mount point, rslave for the session).
+	Propagation string `json:"Propagation,omitempty"`
 }
 
 type HostConfig struct {
@@ -642,8 +693,14 @@ func (c *Client) ContainerUnpause(ctx context.Context, id string) error {
 
 // CopyToContainer extracts a tar archive at dir inside a (created or running) container.
 func (c *Client) CopyToContainer(ctx context.Context, id, dir string, tarball []byte) error {
+	return c.CopyToContainerReader(ctx, id, dir, bytes.NewReader(tarball))
+}
+
+// CopyToContainerReader extracts a tar stream into dir of a container
+// (created, running or stopped).
+func (c *Client) CopyToContainerReader(ctx context.Context, id, dir string, tarball io.Reader) error {
 	u := c.base + c.path("/containers/"+id+"/archive") + "?" + url.Values{"path": {dir}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(tarball))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, tarball)
 	if err != nil {
 		return err
 	}

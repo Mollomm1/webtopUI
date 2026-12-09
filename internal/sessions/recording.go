@@ -78,6 +78,10 @@ func (m *Manager) cuCall(ctx context.Context, s *store.Session, method, path str
 	if bp := m.basePath(s.ID); bp != "/" {
 		bases = []string{bp, "/"}
 	}
+	hc, err := m.httpClient(s, 60*time.Second)
+	if err != nil {
+		return err
+	}
 	var last error
 	for _, base := range bases {
 		u := "http://" + runtime.Target(ip) + strings.TrimSuffix(base, "/") + path
@@ -89,7 +93,7 @@ func (m *Manager) cuCall(ctx context.Context, s *store.Session, method, path str
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		resp, err := m.cuHTTP.Do(req)
+		resp, err := hc.Do(req)
 		if err != nil {
 			return err
 		}
@@ -150,9 +154,6 @@ func (m *Manager) startRecording(ctx context.Context, s *store.Session) error {
 		_ = m.st.RecordingFailed(context.WithoutCancel(ctx), rec.ID, "could not start: "+err.Error())
 		return fmt.Errorf("start recording: %w", err)
 	}
-	m.mu.Lock()
-	m.recording[s.ID] = &recState{rec: rec, started: time.Now()}
-	m.mu.Unlock()
 	m.event(s.ID, "recording.started", System, map[string]any{"recording_id": rec.ID, "seq": rec.Seq})
 	return nil
 }
@@ -161,10 +162,7 @@ func (m *Manager) startRecording(ctx context.Context, s *store.Session) error {
 // container (which must still exist); storing it continues in the
 // background. Safe to call when nothing is recording.
 func (m *Manager) stopRecording(ctx context.Context, s *store.Session, reason string) {
-	m.mu.Lock()
-	rs := m.recording[s.ID]
-	delete(m.recording, s.ID)
-	m.mu.Unlock()
+	rs := m.openRecording(ctx, s.ID)
 	if rs == nil {
 		return
 	}
@@ -189,7 +187,7 @@ func (m *Manager) finishSegment(ctx context.Context, s *store.Session, rs *recSt
 	}
 	m.event(s.ID, "recording.stopped", System, map[string]any{"recording_id": rs.rec.ID, "seq": rs.rec.Seq,
 		"reason": reason, "duration_ms": stats.DurationMS})
-	spooled, size, err := m.spool(ctx, deref(s.ContainerID), rs.rec.ID)
+	spooled, size, err := m.spool(ctx, s, rs.rec.ID)
 	if err != nil {
 		msg := "could not copy the video out of the session: " + err.Error()
 		m.log.Warn("recording lost", "session", s.ID, "recording", rs.rec.ID, "err", err)
@@ -199,9 +197,11 @@ func (m *Manager) finishSegment(ctx context.Context, s *store.Session, rs *recSt
 	}
 	// Free the session's disk (best effort; the container may be going away).
 	if cid := deref(s.ContainerID); cid != "" && reason != "terminated" {
-		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, _ = m.rt.Exec(rctx, cid, "rm -f "+RecordDir+"/"+rs.rec.ID+".mp4", "", nil, 1024)
-		cancel()
+		if drv, err := m.sdriver(s); err == nil {
+			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_, _ = drv.Exec(rctx, cid, "rm -f "+RecordDir+"/"+rs.rec.ID+".mp4", "", nil, 1024)
+			cancel()
+		}
 	}
 	rec := *rs.rec
 	retention := policy.FromValues(s.ResolvedPolicy).Int(policy.RecordingRetention)
@@ -213,13 +213,18 @@ func (m *Manager) spoolDir() string { return filepath.Join(m.cfg.DataDir, "recor
 
 // spool copies a segment out of a container (running, paused or stopped)
 // into the spool directory.
-func (m *Manager) spool(ctx context.Context, containerID, recID string) (string, int64, error) {
+func (m *Manager) spool(ctx context.Context, s *store.Session, recID string) (string, int64, error) {
+	containerID := deref(s.ContainerID)
 	if containerID == "" {
 		return "", 0, errors.New("no container")
 	}
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return "", 0, err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	rc, err := m.rt.Docker().CopyFromContainer(cctx, containerID, RecordDir+"/"+recID+".mp4")
+	rc, err := drv.Docker().CopyFromContainer(cctx, containerID, RecordDir+"/"+recID+".mp4")
 	if err != nil {
 		return "", 0, err
 	}
@@ -323,24 +328,35 @@ func (m *Manager) watchRecordings(ctx context.Context) {
 	}
 }
 
+// openRecording is a session's segment being recorded (nil = none). The
+// database, not replica memory, says which one it is, so any manager
+// replica can cut, stop or adopt it.
+func (m *Manager) openRecording(ctx context.Context, sessionID string) *recState {
+	recs, err := m.st.SessionRecordings(ctx, sessionID)
+	if err != nil {
+		return nil
+	}
+	for i := len(recs) - 1; i >= 0; i-- {
+		if recs[i].Status == store.RecRecording {
+			return &recState{rec: recs[i], started: recs[i].StartedAt}
+		}
+	}
+	return nil
+}
+
 func (m *Manager) checkRecorder(ctx context.Context, s *store.Session, segment time.Duration) {
-	m.mu.Lock()
-	rs := m.recording[s.ID]
-	m.mu.Unlock()
+	rs := m.openRecording(ctx, s.ID)
 	var st cuStatus
 	if err := m.cuCall(ctx, s, http.MethodGet, "/record_status", nil, &st); err != nil {
 		m.log.Warn("recording status", "session", s.ID, "err", err)
 		return
 	}
+	if rs != nil && st.Active && st.Path != "" && m.openSegment(ctx, s.ID, st.Path) == nil {
+		// The recorder writes a file no open segment row knows: start over.
+		rs = nil
+	}
 	if rs == nil {
-		// After a manager restart: adopt the segment still being written.
 		if st.Active {
-			if rec := m.openSegment(ctx, s.ID, st.Path); rec != nil {
-				m.mu.Lock()
-				m.recording[s.ID] = &recState{rec: rec, started: rec.StartedAt}
-				m.mu.Unlock()
-				return
-			}
 			_ = m.cuCall(ctx, s, http.MethodPost, "/record_stop", nil, nil)
 		}
 		if err := m.startRecording(ctx, s); err != nil {
@@ -352,9 +368,6 @@ func (m *Manager) checkRecorder(ctx context.Context, s *store.Session, segment t
 		m.event(s.ID, "recording.interrupted", System, map[string]any{"recording_id": rs.rec.ID, "error": st.Error})
 		_ = m.st.Audit(ctx, store.AuditEntry{ActorName: System.Name, Action: "recording.interrupted",
 			Target: s.ID, Data: map[string]any{"recording_id": rs.rec.ID, "user": s.Username}})
-		m.mu.Lock()
-		delete(m.recording, s.ID)
-		m.mu.Unlock()
 		m.finishSegment(ctx, s, rs, st, "interrupted")
 		if err := m.startRecording(ctx, s); err != nil {
 			m.recorderDown(ctx, s, err)
@@ -411,6 +424,9 @@ func (m *Manager) recoverRecordings(ctx context.Context) {
 			}
 			m.goBackground(func() { m.storeSegment(rec, spooled, fi.Size(), days) })
 			continue
+		}
+		if rec.Status == store.RecProcessing && m.cl != nil && time.Since(rec.StartedAt) < 24*time.Hour {
+			continue // another replica may be storing it from its spool
 		}
 		s, err := m.st.GetSession(ctx, rec.SessionID)
 		if err == nil && rec.Status == store.RecRecording && (s.State == store.StateReady || s.State == store.StatePaused) {

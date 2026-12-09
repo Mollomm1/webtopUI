@@ -59,6 +59,25 @@ start or resume names the period that is used up and when it resets.
 `fields` maps request fields to messages. A session the caller may not see
 answers `404`, not `403`.
 
+With several Docker hosts (0.6), two more codes matter to launchers:
+
+- `no_host` (503) on launch: no host can take the session. For callers
+  with `hosts.view` or `hosts.manage`, `rejections` lists each host's
+  reason, when there are hosts at all; other callers get only the code and
+  a plain message:
+
+  ```json
+  { "code": "no_host", "error": "no Docker host can run this session (gpu-1: draining)",
+    "rejections": [ { "host_id": "h-…", "name": "gpu-1", "reason": "draining" } ] }
+  ```
+
+  Retry later, or fix the cause (a drained or full zone, a missing label,
+  GPU or runtime).
+- `host_offline` (503) on `POST /sessions/{id}/connect`, `stop`, `start`,
+  `pause` and `resume`: the session's host is unreachable. `session_id`
+  names the session. Nothing changed: the session is kept, and becomes
+  usable again when the host reconnects. Deleting it still works.
+
 ## Example: an external app launches and destroys a session
 
 This is the flow an LMS or help-desk tool uses. `$KEY` is an API key whose
@@ -98,6 +117,10 @@ Notes:
   `sessions.launch_for_user`.
 - The connect link is valid for a minute and for one browser. It opens the
   desktop on its own origin and sets a cookie for that session only.
+- `zone_id` on `POST /sessions` picks a zone, but only for users whose
+  policy has `zone_user_choice` (otherwise a `400` field error). The
+  catalog's `zone_choice` says whether the user may, and `GET /zones` lists
+  the zones.
 - `GET /sessions?user_id=…` lists a user's sessions (needs `sessions.view`).
   `GET /sessions/{id}/events` returns the session's timeline. Use
   `POST /sessions/{id}/stop`, `/start`, `/pause` and `/resume` to control
@@ -111,6 +134,32 @@ guest link (returned once as `url`). Both are subject to the session's
 sharing policy. `DELETE /sessions/{id}/shares/{share_id}` revokes a share and
 disconnects its browsers immediately.
 
+## Hosts, zones and scale-out
+
+The endpoints behind **Admin → Hosts**, **Staging**, **Roaming profiles**
+and **Storage** (0.6). Most answer `503 cluster_off` on a manager without
+the cluster. Their bodies are in the reference.
+
+| Endpoints | Permission | What |
+|---|---|---|
+| `GET /admin/cluster`, `PUT /admin/cluster/scheduler` | `hosts.view` / `hosts.manage` | Replicas, leader, CA fingerprint; scheduler `strategy` (`spread`, `binpack`) and `ignore_image_cache`. |
+| `GET /admin/hosts`, `GET`, `PATCH`, `DELETE /admin/hosts/{id}`, `POST /admin/hosts/{id}/revoke` | `hosts.view` / `hosts.manage` | Hosts with their stats. `PATCH` sets `name`, `zone_id`, `state` (`active`, `draining`, `disabled`), `labels`, `max_sessions`, `cpu_overcommit`, `memory_overcommit`, `sessions_per_gpu`. `DELETE` needs a revoked or disconnected agent host without sessions (`409 host_connected`, `409 host_in_use`). The built-in host `local` can be deleted only once it is offline, that is when no replica runs with `WEBTOPUI_LOCAL_DOCKER` on (`400 local_host` before that). |
+| `GET /admin/hosts/{id}/metrics?hours=24` | `hosts.view` | Per-minute samples of CPU, memory, disk and sessions (1–168 hours; kept 7 days). |
+| `GET`, `POST /admin/join-tokens`, `DELETE /admin/join-tokens/{id}` | `hosts.manage` | `POST` takes `description`, `zone_id`, `labels`, `uses` (1–1000; omit for unlimited) and `expires_in_hours` (1–8760, default 24). The response holds the `token` and a ready `command` once. |
+| `GET /admin/zones`, `POST`, `PATCH`, `DELETE /admin/zones/{id}` | `hosts.view` (or `settings.view`, `groups.view`) / `hosts.manage` | Zones with `public_url`, `session_domain`, `image_prepull` and `workspace_ids`. The default zone and zones in use cannot be deleted (`409 default_zone`, `409 zone_in_use`). |
+| `GET /zones` | signed in | Zones a user may choose. |
+| `GET`, `POST /admin/staging`, `PATCH`, `DELETE /admin/staging/{id}` | `workspaces.view` or `hosts.view` / `workspaces.manage` | Staging pools: `workspace_id`, `zone_id` (null = any), `sessions` (0–500), `max_age_seconds` (0 or ≥ 300), `language`, `timezone`, `enabled`; with the pool's counts and last error. |
+| `GET`, `PUT /admin/profile-storage`, `POST /admin/profile-storage/test` | `settings.view` / `settings.manage` | The roaming profile bucket. The secret is write-only. |
+| `/admin/storage/kinds`, `/admin/storage/providers`, `/admin/storage/mappings`, `POST /admin/storage/mappings/{id}/connect` | `storage.manage` (reads also `settings.view`) | Storage providers and mappings. `connect` returns an OAuth `auth_url`; secrets are write-only (`secrets_set` lists the ones stored). |
+| `GET`, `POST /account/storage`, `PATCH`, `DELETE /account/storage/{id}`, `POST /account/storage/{id}/connect` | signed in, policy `storage_user_mappings` | A user's own storage mappings (`409 limit_reached` above `storage_max_user_mappings`). |
+| `GET /storage/oauth/callback` | the user who started the flow | OAuth redirect target; registered with the provider as `<public URL>/api/v1/storage/oauth/callback`. |
+| `/admin/autoscale/kinds`, `/admin/autoscale/providers`, `/admin/autoscale/configs`, `GET /admin/autoscale/configs/{id}/preview`, `GET /admin/autoscale/proxmox-template.sh` | `hosts.view` / `hosts.manage` (preview: `hosts.manage`) | Autoscaling providers (Hetzner, Proxmox) and per-zone configs; `preview` shows the current decision without acting. A provider used by a config cannot be deleted (`409 provider_in_use`). `proxmox-template.sh` is the script that prepares a Proxmox VM template. |
+
+Session objects carry `host_id` and `zone_id` when an admin reads them
+(not for their owner). Workspaces have `host_labels` and `profile_storage` (`host`, `s3`).
+Agents use a separate endpoint (`/agent/v1/…` on port 8444) with client
+certificates; it is not part of this API.
+
 ## Reports, metrics and recordings
 
 - **Reports**: `GET /admin/reports/usage?group_by=user|workspace|image|group|day&from=…&to=…`
@@ -120,6 +169,17 @@ disconnects its browsers immediately.
 - **Prometheus**: `GET /metrics` (on the dashboard origin, not under
   `/api/v1`) with `Authorization: Bearer <WEBTOPUI_METRICS_TOKEN>`, or an
   API key whose role has `metrics.view` (the built-in *Monitoring* role).
+  Since 0.6 it adds, per Docker host (labels `host`, `host_id`, `zone`):
+  `webtopui_host_up`, `webtopui_host_state` (label `state`),
+  `webtopui_host_cpu_usage_ratio`, `webtopui_host_memory_used_bytes`,
+  `webtopui_host_memory_total_bytes`, `webtopui_host_disk_used_bytes`,
+  `webtopui_host_disk_total_bytes`, `webtopui_host_sessions` (staged
+  sessions included) and `webtopui_host_gpus`; per replica,
+  `webtopui_replica_leader` (labels `replica`, `hostname`, `version`; 1 for
+  the leader) and `webtopui_replica_is_leader` (the scraped replica).
+  `webtopui_sessions` gains the states `staging` and `staged`. Every
+  replica exports the cluster-wide gauges, so scrape one replica through
+  the load balancer, or deduplicate.
 - **Recordings**: `GET /admin/recordings` lists segments (filters:
   `session_id`, `user_id`, `status`, `q`, `from`, `to`). To fetch the
   video:

@@ -2,13 +2,13 @@
 
 | Layer | Command | Needs | What it covers |
 |---|---|---|---|
-| Unit | `make test` | Go | Auth (argon2id, password policy, secrets, TOTP, recovery codes, API key format), login rate limiting, config loading and validation, built-in registry, RBAC sets, gateway (tickets, desk cookies, cookie scoping, logout closing streams, share revocation, secure-mode headers, idle input and cut, the WebSocket frame parser), policy resolution and the translator's golden env output, mapping templates and rules, launch forms, watermark PNG, SSO (OIDC, SAML, LDAP against test servers), runtime helpers, GPU and Wayland settings, TLS |
+| Unit | `make test` | Go | Auth (argon2id, password policy, secrets, TOTP, recovery codes, API key format), login rate limiting, config loading and validation, built-in registry, RBAC sets, gateway (tickets, desk cookies, cookie scoping, logout closing streams, share revocation, secure-mode headers, idle input and cut, the WebSocket frame parser), policy resolution and the translator's golden env output, mapping templates and rules, launch forms, watermark PNG, SSO (OIDC, SAML, LDAP against test servers), runtime helpers, GPU and Wayland settings, TLS, and for scale-out: the scheduler, the agent's Docker allow-list, the tunnel and PKI, staging compatibility, roaming profile archives, rclone configs and OAuth, autoscaling plans and the Proxmox/Hetzner clients (fake APIs), gateway tickets and idle cuts across replicas |
 | Lint | `make lint`, `make web-check` | Go, Node | `gofmt`, `go vet`, TypeScript, ESLint, generated API types in sync with `api/openapi.yaml` |
 | Integration | `make integration` | Docker | Starts a real Selkies image with the translator's env and checks every setting and lock the server sends to clients (spike [S3](spikes/s3-policy-matrix.md)), including streaming caps and the watermark; that Force Wayland reaches Selkies; and that secure mode holds streams until tokens are provisioned, assigns roles and revokes at once (spike [S2](spikes/s2-secure-mode.md)). `WEBTOPUI_TEST_IMAGE` picks the image; `WEBTOPUI_TEST_RENDER_NODE=/dev/dri/renderD128` runs the Wayland check on that GPU. |
-| End-to-end | `make e2e` | A running stack, Chromium | Browser tests through the real gateway: the Phase 1 flow, sharing and revocation, second factors, API-key launches, idle disconnect; see [e2e/README.md](../e2e/README.md) |
+| End-to-end | `make e2e` | A running stack, Chromium | Browser tests through the real gateway: the Phase 1 flow, sharing and revocation, second factors, API-key launches, idle disconnect, the Phase 3 and Phase 4 consoles and a staged launch; see [e2e/README.md](../e2e/README.md) |
 | Load | `scripts/load-test.sh [sessions] [hold-s]` | A running stack | N sessions launched at once, all streamed, held, re-checked |
 | Exposure | `sudo scripts/check-exposure.sh` | 2+ running sessions | No session port reachable from the host, the LAN, another Docker network or another session |
-| Database | `WEBTOPUI_TEST_DATABASE_URL=… go test -tags integration ./internal/store/ ./internal/siem/ ./internal/api/` | A throwaway PostgreSQL | Usage spans and limits, reports (all groupings, time zones), the recordings table, metrics, SIEM delivery against local receivers, egress gateway store and API |
+| Database | `WEBTOPUI_TEST_DATABASE_URL=… go test -tags integration ./internal/store/ ./internal/siem/ ./internal/api/` | A throwaway PostgreSQL | Usage spans and limits, reports (all groupings, time zones), the recordings table, metrics, SIEM delivery against local receivers, egress gateway store and API; scale-out state (zones, hosts, join tokens, replicas and leader takeover, tickets, staged claims, roaming profiles, storage mappings and OAuth flows, autoscale configs) |
 | S3 | `WEBTOPUI_TEST_S3_*=… go test -tags integration ./internal/objstore/` | An S3-compatible store | SigV4 uploads (single and multipart), ranged reads, deletes (checked with SeaweedFS and `rclone serve s3`) |
 | VPN egress | `test/egress-vpn/run.sh` | Docker, `/dev/net/tun` | A WireGuard server and a far-side echo server only reachable through it; gluetun gateways through the supervisor, kill switch, adoption, recreation |
 
@@ -460,6 +460,236 @@ open the far-side range at all.
   are now refused by default but can be opened by an allowed network, like
   private ranges. `240.0.0.0/4` and the other reserved ranges stay refused.
 
+## Phase 4 exit criteria
+
+Measured on 2026-12-09 on the same reference machine (6 vCPU, 7.7 GB).
+The cluster ran on its own Docker network (`172.30.0.0/24`), next to an
+unrelated install and without touching it:
+
+- **Database**: PostgreSQL 18.
+- **Registry**: `registry:2` holding `webtop:ubuntu-xfce`, so hosts pull over
+  the network.
+- **Profile store**: SeaweedFS as the S3 store for roaming profiles.
+- **Managers**: two replicas, `m1` and `m2`, on image `0.6.0-p4test`:
+  - path routing, TLS off;
+  - `WEBTOPUI_LOCAL_DOCKER=false`, so sessions run on agents only;
+  - one shared `WEBTOPUI_SECRET_KEY`.
+
+  They sat behind HAProxy (round robin, `/healthz` checked every second).
+- **Hosts**: three privileged `docker:29.1.3-dind` containers, each running
+  `webtopui-agent`.
+
+Because everything shares one machine, timings show software overhead, not
+network latency.
+
+### 1. A three-host cluster
+
+- **Enrollment**: one join token (3 uses, created in the console) enrolled
+  all three agents. Each agent was enrolled and had tunnels open to both
+  replicas within 1 s of starting.
+- **Hosts list**: three hosts, online and connected. Each reported 6 CPUs,
+  7.7 GiB, Docker 29.1.3, a DRI render node and the `runc` runtime.
+- **Image**: the workspace's image (from the local registry) was pulled on
+  one host first (43 s). Zone pre-pull then fetched it on the other two by
+  digest; all three were ready 65 s after the install started.
+- **Spread**: three users launched one session each, and the sessions
+  landed one per host.
+- **Serving**: through the load balancer, the Selkies page answered 200 from
+  both replicas, and the stream WebSocket (`…/api/websockets`) upgraded
+  (101) in 6–9 ms through the agent tunnel.
+- **Metrics**: Prometheus `/metrics` exported `webtopui_host_*` and
+  `webtopui_replica_*`. `/admin/hosts/{id}/metrics` returned the per-minute
+  history.
+
+### 2. Killing one host leaves the others serving
+
+- **Host killed**: `docker kill` on host-3, which ran one of the three
+  sessions.
+  - Its tunnels dropped at once (`connected: false` on both replicas). It
+    showed offline 55 s later (no heartbeat for 60 s).
+  - Throughout, a session on host-1 answered 200 every 5 s through the load
+    balancer.
+  - A new launch went to host-1, not host-3.
+- **The stranded session** is kept, so that a host that only rebooted gives
+  its sessions back. Connecting to it now answers `503 host_offline`, and
+  an open tab shows "The server running this desktop is unreachable".
+  (Before this run it answered with a link to a "not running" page; see
+  below.)
+- **Host back**: `docker start` brought host-3 back. Its agent
+  reconnected by itself (restart policy, stored identity, no new token).
+  Reconciliation then:
+  - marked the stranded session as an error ("container stopped or
+    disappeared"), since the Docker restart had stopped it;
+  - removed its container.
+- **Leader killed**: `docker kill` on the leader replica `m1`.
+  - `m2` took the advisory lock and became the leader 1.6 s later.
+  - Sessions kept serving through `m2`. The one request that was in flight
+    to `m1` failed until HAProxy had `option redispatch` (now in the install
+    notes).
+  - Both agents' tunnels to `m2` stayed up.
+- **Restarts**: both replicas were recreated one after the other three
+  times (new builds) with sessions running. Agents reconnected each time,
+  and sessions never stopped serving.
+- **Agent upgrade**: replacing the agent container on every host left the
+  running sessions untouched.
+
+### 3. A staged session connects in under 3 s
+
+A staging pool of 3 sessions for the workspace staged all three in about 6 s
+(3.6–3.7 s each). Three new users then launched it; times are from
+`POST /sessions`:
+
+| User | Ready | Selkies page | Stream WebSocket (101) |
+|---|---|---|---|
+| 1 | 0.085 s | 0.108 s | 0.117 s |
+| 2 | 0.081 s | 0.108 s | 0.114 s |
+| 3 | 0.072 s | 0.091 s | 0.094 s |
+
+- **Hand-over**: the manager logged `staged session handed over` in
+  15–26 ms, and the pool refilled itself.
+- **Cold launch, for comparison**: a launch that cannot be staged (image
+  cached, persistent profile requested) took 2.55 s to ready and 2.58 s to
+  the stream.
+- **E2E**: `e2e/tests/scaleout.spec.ts` checks the same thing (a 1-session
+  pool, a launch by a new user under 3 s) and passes.
+
+### 4. A profile follows a user across hosts
+
+The workspace keeps profiles in S3 (`profile_storage: s3`), and the user
+launched with a persistent profile.
+
+**From host-1 to host-3**
+
+- **On host-1**: wrote `/config/p4-roaming-marker.txt` and 1 MB under
+  `/config/.cache`.
+- **Stop**: `profile.saved` version 1 (4.1 MB, uploaded in 0.37 s).
+- **Delete and drain**: the session was deleted and host-1 set to
+  *draining*.
+- **Relaunch**: the new session went to host-3. `profile.restored` took
+  200 ms. The marker was there and `.cache` was not (default excludes).
+  The first attempt failed; see the bugs below.
+
+**Back from host-3 to host-1**
+
+- **On host-3**: wrote a second marker.
+- **Stop**: `profile.saved` version 3.
+- **Delete**: no new upload.
+- **Swap**: host-1 set to *active*, host-3 to *draining*.
+- **Relaunch**: the new session went to host-1. There, the stale profile
+  volume left by the first session was removed through the agent, and
+  version 3 was restored in 185 ms. Both markers were present.
+
+### Relay benchmark
+
+The agent tunnel against a WireGuard mesh: spike
+[S8](spikes/s8-relay.md). The tunnel and the gateway add about 0.2 ms at the
+median over raw WireGuard and carry about 1 Gbit/s per connection.
+
+### Other Phase 4 checks
+
+- **Unit tests** cover:
+  - the scheduler: every filter, spread/bin-pack, zone order, the image
+    cache, `no_host` rejections;
+  - the agent's Docker allow-list (about 45 cases, plus 404 for missing
+    objects);
+  - the tunnel, the PKI and join tokens;
+  - staging: fingerprint and compatibility;
+  - roaming profiles: excludes, the size limit, the object key, and when a
+    delete has nothing to upload;
+  - gateway tickets and idle cuts across replicas, stream fan-out, zone
+    origins;
+  - egress relay registration;
+  - rclone configs, sidecars and OAuth;
+  - autoscaling plans and the Proxmox and Hetzner clients (against fake
+    APIs);
+  - cluster configuration;
+  - API validation of labels, zones, storage targets and profile settings.
+- **Store integration test** (`TestScaleOutIntegration`, against
+  PostgreSQL): zones, hosts, join tokens, replicas and a leader takeover,
+  host loads, tickets, idle cuts and stream presence, staged claims (zone
+  order, session limit), roaming profile state, storage mappings and OAuth
+  flows, autoscale configs, deleting hosts.
+- **E2E** (`e2e/tests/scaleout.spec.ts` against the cluster, 7 passed):
+  - drain and reactivate a host;
+  - a join token and its agent command;
+  - a zone;
+  - a staging pool and a launch under 3 s;
+  - a WebDAV provider with a read-only group mapping;
+  - the roaming-profile bucket test;
+  - an autoscaling preview against a closed local port.
+
+- **Single-host regression run**: a fresh single-host install from the real
+  `Dockerfile` (`0.6.0-p4single`, compose, subdomain routing, self-signed
+  CA, the manager's own Docker as host `local`) ran the whole e2e suite.
+  Results: Phases 1–4, 18 passed; 3 skipped (load is opt-in, no roaming
+  storage configured, and the staging test before the workspace was
+  installed). The staging test then passed on its own.
+
+### Bugs these runs caught
+
+- **The agent refused to touch missing objects.** Its Docker allow-list
+  answered 403 "not managed by webtopUI" when the object did not exist, so
+  every "remove if present" call through an agent failed. Restoring a
+  roaming profile on a host without the old volume stopped the launch. The
+  proxy now answers 404 as Docker does. The check that the agent never
+  touches itself runs before the lookup.
+- **Deleting a stopped session uploaded its profile again.** This wasted a
+  version, and it could overwrite a newer copy saved from another host. The
+  upload is now skipped when the stop already saved it and the desktop has
+  not run since.
+- **Two leaders in the replica list.** For up to 30 s after a leader died,
+  both the dead and the new leader showed as leader. The new leader's
+  heartbeat now clears stale claims.
+- **A session on an unreachable host looked "not running".** Connect handed
+  out a link, and the gateway said the desktop was not running. Connect now
+  answers `503 host_offline`, and the gateway explains that the server is
+  unreachable.
+- **A data race when a tunnel stream closed** (found by `make test` with
+  `-race`). Closing a stream could let the handler return while another
+  goroutine was still writing to its HTTP/2 response writer. Closing now
+  waits for that write, aborting it with a write deadline if it is blocked,
+  before it lets the handler return. A clean close still ends the stream
+  normally, and the relay benchmark is unchanged.
+- **Flaky usage report test.** The store integration tests left running
+  sessions with open usage spans behind, so the usage report test failed on
+  a reused database. Both tests now end their sessions.
+
+### Fixed after a review of the code against the docs
+
+- Every replica forwarded audit events to the SIEM sinks, so each sink got
+  every event once per replica. Only the leader forwards now.
+- A malformed CSR used up a single-use join token. The CSR is now checked
+  before the token is used (unit test).
+- `no_host` listed every host's name and refusal reason to any user. Only
+  callers with `hosts.view` or `hosts.manage` get them now.
+- A failed roaming upload (no bucket, profile too large) kept the session
+  `terminating` and blocked the user's next launch of the workspace. The
+  session now ends, the host keeps the volume, and the next launch goes
+  there. Without a bucket, `s3` workspaces keep profiles on the host.
+- Stop, start, pause and resume of a session on an unreachable host marked
+  it as failed. They now answer `503 host_offline` and change nothing.
+- A zone with a public URL but no session domain gave its sessions
+  subdomains of the main domain. The domain now defaults to the host of the
+  zone's URL (unit test).
+- The built-in host `local` could not be deleted, even after every replica
+  stopped using local Docker. It can be once it is offline.
+- The join command named the host after the agent container's ID. It now
+  passes the machine's host name.
+- The Proxmox boot script existed only in the code. *Template script* on
+  the Autoscaling page installs it in a template (run in a container with
+  stub `docker` and `systemctl`; checked with `sh -n` and with busybox).
+
+These were rechecked on the cluster with both replicas updated:
+
+- A launch no host could take gave an ordinary user only the plain
+  `no_host` message, and gave the admin the per-host reasons.
+- With host-2's agent stopped, stop and pause of a session there answered
+  `503 host_offline`, and the session stayed `ready`.
+- 2 s after the agent started again, the host was connected and the owner
+  got a connect link.
+- The join command named the agent after the machine.
+- The template script downloaded with a console login.
+
 ## Bugs the Phase 1 runs caught
 
 - **Two sessions sharing one persistent profile.** In an earlier load run,
@@ -551,6 +781,17 @@ with the manager running on the host in path routing and
   starts itself.
 - OpenVPN gateways and commercial VPN providers. Egress gateways were tested
   with gluetun's custom WireGuard provider against the local harness.
+- **Scale-out on real separate machines.** The Phase 4 runs used
+  docker-in-docker hosts on one machine, so there are no WAN latency or
+  packet-loss numbers for the agent tunnel.
+- **Autoscaling against a real Proxmox cluster or Hetzner Cloud project.**
+  The clients are tested against fake APIs; the console preview was checked
+  against a closed local port.
+- **OAuth storage providers with real accounts** (Google Drive, OneDrive,
+  Dropbox). The flow, the PKCE verifier and the rclone configs are unit
+  tested; WebDAV and S3 mappings were created in the console.
+- **HA behind a managed load balancer.** HAProxy was used; any balancer
+  with health checks and retry to another backend should do.
 - E2E and integration tests in CI. They need a Docker host and multi-GB images,
   so they run manually or on a self-hosted runner (`workflow_dispatch` in
   `.github/workflows/ci.yml`).

@@ -8,13 +8,31 @@ other LinuxServer Selkies-based images: a dashboard of desktops and apps,
 per-session isolated containers, group policies (clipboard, file transfer,
 printing, …), SSO, sharing, recording, and multi-host scaling.
 
-**Status: v0.4 (security & compliance).** Phases 1 to 3 of the
-[roadmap](ROADMAP.md) are implemented. Multi-host scaling comes next.
+**Status: v0.6 (scale-out).** Phases 1 to 4 of the
+[roadmap](ROADMAP.md) are implemented: several Docker hosts and manager
+replicas now work as one pool. The ecosystem work for 1.0 comes next.
 
 ## What it does
 
 - **Run it.** Run `docker compose up` on one Docker host. It brings up the
   manager (dashboard, API, gateway) and PostgreSQL.
+- **Scale it out.**
+  - Add Docker hosts by running `webtopui-agent` with a join token. The agent
+    dials out to the managers (mutual TLS), reports capacity and GPUs, and
+    relays the desktops' streams, so hosts need no inbound ports.
+  - A scheduler places sessions by zone, labels, GPU, runtime, cached image
+    and load (spread or bin-pack). Hosts can be drained.
+  - Zones each have their own address. Users or groups can prefer a zone,
+    images are pre-pulled per zone, and autoscaling adds or removes Proxmox
+    or Hetzner hosts.
+  - Staging pools keep desktops pre-warmed, so a launch connects in a
+    fraction of a second.
+  - Roaming profiles follow users between hosts through S3.
+  - Users and groups can mount cloud storage in their desktops through
+    rclone: S3, WebDAV/Nextcloud, Google Drive, OneDrive or Dropbox,
+    optionally read-only.
+  - Several stateless manager replicas run behind a load balancer, with
+    leader election.
 - **Sign-in and access.**
   - Local accounts (argon2id, password policy, lockout).
   - OIDC, SAML 2.0 and LDAP/Active Directory, with group mapping, attributes
@@ -70,7 +88,8 @@ printing, …), SSO, sharing, recording, and multi-host scaling.
     download.
   - **SIEM forwarding** of the audit stream to syslog (RFC 5424), Splunk HEC
     or HTTP webhooks.
-  - Usage and concurrency reports with CSV export; Prometheus `/metrics`.
+  - Usage and concurrency reports with CSV export; Prometheus `/metrics`,
+    including per-host and per-replica metrics.
 - **Platform.** REST API (OpenAPI 3.1, built-in reference), audit log
   (including clipboard and file-transfer events reported by desktops), admin
   dashboard, branding, installable PWA.
@@ -81,7 +100,7 @@ printing, …), SSO, sharing, recording, and multi-host scaling.
 
 - [Install](docs/install.md) · [Configuration](docs/configuration.md) · [Upgrade](docs/upgrade.md)
 - [Single sign-on](docs/sso.md) · [REST API](docs/api.md)
-- [Testing](docs/testing.md) and exit-criteria results for Phases 1 to 3
+- [Testing](docs/testing.md) and exit-criteria results for Phases 1 to 4
 - [Plan & Kasm feature-parity matrix](docs/PLAN.md) · [Roadmap](ROADMAP.md)
 - [Architecture decisions](docs/adr/README.md) · [Spike results](docs/spikes/README.md)
 - [Threat model](docs/security/threat-model.md) · [Gateway review](docs/security/gateway-review.md)

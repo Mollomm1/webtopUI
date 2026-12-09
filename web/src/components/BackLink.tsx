@@ -14,6 +14,7 @@ export function BackLink({
     | '/admin/auth-providers'
     | '/admin/sessions'
     | '/admin/recordings'
+    | '/admin/hosts'
     | '/admin/network/web-filters'
     | '/admin/network/gateways'
     | '/';

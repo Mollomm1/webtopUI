@@ -35,6 +35,9 @@ const (
 	RecordingsManage    = "recordings.manage"
 	NetworkManage       = "network.manage"
 	SIEMManage          = "siem.manage"
+	HostsView           = "hosts.view"
+	HostsManage         = "hosts.manage"
+	StorageManage       = "storage.manage"
 )
 
 // Def describes one permission for the admin UI.
@@ -73,6 +76,9 @@ var Defs = []Def{
 	{APIKeysManage, "Manage API keys", "Create and revoke API keys.", "System"},
 	{NetworkManage, "Manage web filtering and egress", "Create and edit web filter policies, categories and egress gateways.", "System"},
 	{SIEMManage, "Manage log forwarding", "Configure syslog, Splunk and HTTP sinks that receive the audit stream.", "System"},
+	{HostsView, "View hosts", "List Docker hosts, zones, manager replicas, host metrics and images.", "Infrastructure"},
+	{HostsManage, "Manage hosts", "Enroll, drain, revoke and delete hosts; manage zones, join tokens, the scheduler and autoscaling.", "Infrastructure"},
+	{StorageManage, "Manage cloud storage", "Configure rclone storage providers (S3, WebDAV, Google Drive, OneDrive, Dropbox) and their mappings.", "Infrastructure"},
 }
 
 var known = func() map[string]bool {

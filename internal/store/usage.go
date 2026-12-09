@@ -251,6 +251,8 @@ func (s *Store) PolicyRefExists(ctx context.Context, ref, id string) (bool, erro
 		table = "web_filter_policies"
 	case "egress_gateway":
 		table = "egress_gateways"
+	case "zone":
+		table = "zones"
 	default:
 		return false, nil
 	}

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isTransitional, LAUNCH_STEPS, STATE_LABELS } from '@/lib/sessionState';
 import { cn } from '@/lib/utils';
+import { NoHostRejections } from './NoHostRejections';
 import { RecordingNotice } from './RecordingNotice';
 import { WorkspaceThumb } from './WorkspaceThumb';
 
@@ -57,6 +58,14 @@ function launchErrorText(error: unknown): { title: string; text: string } {
   }
   if (isApiError(error, 409, 'image_not_ready')) {
     return { title: 'Workspace not installed yet', text: errorMessage(error) };
+  }
+  if (isApiError(error, 503, 'no_host')) {
+    return {
+      title: 'No host can run this session',
+      text: error.rejections?.length
+        ? `${errorMessage(error)} Try again later or ask an administrator. Why each host refused:`
+        : `${errorMessage(error)} Try again later or ask an administrator.`,
+    };
   }
   if (isApiError(error, 403, 'usage_limit')) {
     return {
@@ -140,7 +149,10 @@ function LaunchProgress({ state, onClose }: { state: LaunchState; onClose: () =>
       {createError && (
         <Alert variant="destructive">
           <AlertTitle>{createError.title}</AlertTitle>
-          <AlertDescription className="text-foreground/90">{createError.text}</AlertDescription>
+          <AlertDescription className="text-foreground/90" data-testid="launch-error" data-code={isApiError(state.error) ? state.error.code : undefined}>
+            {createError.text}
+            {isApiError(state.error, 503, 'no_host') && <NoHostRejections rejections={state.error.rejections} />}
+          </AlertDescription>
         </Alert>
       )}
       {!createError && failed && (

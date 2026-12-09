@@ -30,7 +30,7 @@ No SealSkin integration. WTFPL license. **Plain Docker only, no Kubernetes.**
 - [x] **S5** Recording PoC ([result](docs/spikes/s5-recording.md), done in Phase 3: Selkies 2.3's own recorder through the computer-use API instead of `SELKIES_RECORDING_SOCKET` and ffmpeg; video only)
 - [x] **S6** Input-idle detection approach ([result](docs/spikes/s6-idle.md), done in Phase 2: the gateway classifies client→server WebSocket messages)
 - [ ] **S7** Serve a pinned Selkies web client from the gateway (container serves WS/API only) (deferred: only path routing needs it)
-- [x] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md` (`cmd/webtopui-agent` arrives with Phase 4)
+- [x] Repo scaffolding: Go module (`cmd/webtopui`, `cmd/webtopui-agent`), `web/` SPA, OpenAPI spec, Makefile, CI (lint, test, build, container image), pre-commit, `CONTRIBUTING.md`, `SECURITY.md` (`cmd/webtopui-agent` arrived with Phase 4)
 - [x] ADRs written for each decision in `docs/adr/`
 
 **Exit criteria:** every spike has a written result; PLAN.md updated; CI green on an empty skeleton.
@@ -107,7 +107,7 @@ All three met on 2026-12-08; evidence in [docs/testing.md](docs/testing.md).
 - [x] Exec hooks (`first_launch`, `go`, `assign`), launch forms, admin run-config override (validated)
 - [x] Link workspaces, session banner, hide-from-dashboard
 - [x] Network selection / restrict-to-network
-- [x] GPU on a single host: `/dev/dri` and NVIDIA, GPU choice per workspace, `DRINODE`/`DRI_NODE`, optional forced Wayland ([ADR 0012](docs/adr/0012-gpu-acceleration.md); a per-GPU session limit comes with the Phase 4 scheduler)
+- [x] GPU on a single host: `/dev/dri` and NVIDIA, GPU choice per workspace, `DRINODE`/`DRI_NODE`, optional forced Wayland ([ADR 0012](docs/adr/0012-gpu-acceleration.md); a per-GPU session limit came with the Phase 4 scheduler)
 
 **DLP & UX**
 - [x] Per-session watermark (username, IP, time) via generated PNG
@@ -150,19 +150,20 @@ All three met on 2026-12-09; evidence in [docs/testing.md](docs/testing.md#phase
 
 **Goal:** multiple Docker hosts behave like one pool.
 
-- [ ] `webtopui-agent`: join-token enrollment, mTLS, outbound gRPC, heartbeat with capacity and GPU inventory
-- [ ] Stream relay through agent tunnel (benchmark against a direct WireGuard mesh)
-- [ ] Zones; user/group zone preference; gateway per zone
-- [ ] Scheduler: label/GPU/image-cached filters; least-loaded or bin-pack scoring; drain mode
-- [ ] Image pre-pull and pinned images per zone
-- [ ] **Session staging**: pre-warmed pools per workspace and zone, with Kasm-equivalent compatibility rules
-- [ ] **Roaming profiles**: S3-backed profile sync (stop → upload, start → restore)
-- [ ] **Storage providers**: rclone-backed per-user mounts (S3, WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox), with mapping limits and read-only option
-- [ ] HA manager (multiple stateless replicas, leader election for reaper and scheduler)
-- [ ] Autoscaling provider interface and first providers (Proxmox, Hetzner)
-- [ ] Agent and system metrics in dashboard
+- [x] `webtopui-agent`: join-token enrollment, mTLS, outbound gRPC, heartbeat with capacity and GPU inventory ([ADR 0024](docs/adr/0024-host-agents-tunnel-and-pki.md); an HTTP/2 tunnel over TLS 1.3 instead of gRPC, carrying a Docker API allow-list, heartbeats and relays)
+- [x] Stream relay through agent tunnel (benchmark against a direct WireGuard mesh) (spike [S8](docs/spikes/s8-relay.md): +0.2 ms p50 over WireGuard, ~1 Gbit/s per connection)
+- [x] Zones; user/group zone preference; gateway per zone ([ADR 0025](docs/adr/0025-scheduler-zones-and-zone-gateways.md); a zone gateway is a manager replica serving the zone's public URL and session domain)
+- [x] Scheduler: label/GPU/image-cached filters; least-loaded or bin-pack scoring; drain mode ([ADR 0025](docs/adr/0025-scheduler-zones-and-zone-gateways.md); also runtime, sessions per GPU and CPU/memory overcommit)
+- [x] Image pre-pull and pinned images per zone ([ADR 0025](docs/adr/0025-scheduler-zones-and-zone-gateways.md))
+- [x] **Session staging**: pre-warmed pools per workspace and zone, with Kasm-equivalent compatibility rules ([ADR 0026](docs/adr/0026-session-staging.md))
+- [x] **Roaming profiles**: S3-backed profile sync (stop → upload, start → restore) ([ADR 0027](docs/adr/0027-roaming-profiles-in-s3.md))
+- [x] **Storage providers**: rclone-backed per-user mounts (S3, WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox), with mapping limits and read-only option ([ADR 0028](docs/adr/0028-storage-providers-rclone-sidecars.md))
+- [x] HA manager (multiple stateless replicas, leader election for reaper and scheduler) ([ADR 0029](docs/adr/0029-ha-manager-replicas-and-leader-election.md); Postgres advisory lock)
+- [x] Autoscaling provider interface and first providers (Proxmox, Hetzner) ([ADR 0030](docs/adr/0030-autoscaling-providers.md))
+- [x] Agent and system metrics in dashboard (Hosts pages and dashboard card; `webtopui_host_*` and `webtopui_replica_*` in Prometheus)
 
 **Exit criteria:** 3-host cluster; killing one host leaves others serving; staged session connects in under 3 s; a user's profile follows them across hosts.
+All four met on 2026-12-09; evidence in [docs/testing.md](docs/testing.md#phase-4-exit-criteria).
 
 ---
 

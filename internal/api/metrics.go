@@ -67,7 +67,7 @@ func promLabels(l map[string]string) string {
 }
 
 var sessionStates = []string{"requested", "pulling", "creating", "starting", "ready", "stopping", "stopped", "paused",
-	"terminating", "error"}
+	"terminating", "error", "staging", "staged"}
 
 var recordingStates = []string{store.RecRecording, store.RecProcessing, store.RecAvailable, store.RecFailed,
 	store.RecDeleted}
@@ -108,9 +108,61 @@ func (a *API) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	p.metric("webtopui_egress_gateway_up", "gauge", "1 when an enabled egress gateway is connected.", snap.Gateways...)
 	p.metric("webtopui_siem_events_sent_total", "counter", "Events delivered to a SIEM sink.", snap.Sinks...)
 	p.metric("webtopui_siem_sink_failing", "gauge", "1 when the last delivery to a SIEM sink failed.", snap.SinkErrors...)
+	a.hostMetricsProm(r, p)
 	var ms goruntime.MemStats
 	goruntime.ReadMemStats(&ms)
 	p.single("go_goroutines", "gauge", "Goroutines of the manager.", float64(goruntime.NumGoroutine()))
 	p.single("go_memstats_heap_alloc_bytes", "gauge", "Heap bytes allocated and in use.", float64(ms.HeapAlloc))
 	p.single("go_memstats_sys_bytes", "gauge", "Bytes obtained from the OS.", float64(ms.Sys))
+}
+
+// hostMetricsProm writes the Docker host and replica gauges (Phase 4).
+func (a *API) hostMetricsProm(r *http.Request, p *promWriter) {
+	if a.cl == nil {
+		return
+	}
+	gs, err := a.cl.Gauges(r.Context())
+	if err != nil {
+		return
+	}
+	b := func(v bool) float64 {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	var up, cpu, memUsed, memTotal, diskUsed, diskTotal, sess, gpus, state []store.Labeled
+	for _, g := range gs {
+		l := map[string]string{"host": g.Name, "host_id": g.ID, "zone": g.Zone}
+		up = append(up, store.Labeled{Labels: l, Value: b(g.Online)})
+		cpu = append(cpu, store.Labeled{Labels: l, Value: g.CPUUsage})
+		memUsed = append(memUsed, store.Labeled{Labels: l, Value: float64(g.MemUsed)})
+		memTotal = append(memTotal, store.Labeled{Labels: l, Value: float64(g.MemTotal)})
+		diskUsed = append(diskUsed, store.Labeled{Labels: l, Value: float64(g.DiskUsed)})
+		diskTotal = append(diskTotal, store.Labeled{Labels: l, Value: float64(g.DiskTotal)})
+		sess = append(sess, store.Labeled{Labels: l, Value: float64(g.Sessions)})
+		gpus = append(gpus, store.Labeled{Labels: l, Value: float64(g.GPUs)})
+		for _, st := range []string{store.HostActive, store.HostDraining, store.HostDisabled} {
+			sl := map[string]string{"host": g.Name, "host_id": g.ID, "zone": g.Zone, "state": st}
+			state = append(state, store.Labeled{Labels: sl, Value: b(g.State == st)})
+		}
+	}
+	p.metric("webtopui_host_up", "gauge", "1 when a Docker host sent a heartbeat recently.", up...)
+	p.metric("webtopui_host_state", "gauge", "Scheduling state of a Docker host (1 for its current state).", state...)
+	p.metric("webtopui_host_cpu_usage_ratio", "gauge", "CPU usage of a Docker host (0-1, all cores).", cpu...)
+	p.metric("webtopui_host_memory_used_bytes", "gauge", "Memory in use on a Docker host.", memUsed...)
+	p.metric("webtopui_host_memory_total_bytes", "gauge", "Memory of a Docker host.", memTotal...)
+	p.metric("webtopui_host_disk_used_bytes", "gauge", "Disk space used by Docker on a host.", diskUsed...)
+	p.metric("webtopui_host_disk_total_bytes", "gauge", "Disk space of Docker's data root on a host.", diskTotal...)
+	p.metric("webtopui_host_sessions", "gauge", "Sessions that have not ended on a Docker host (staged ones included).", sess...)
+	p.metric("webtopui_host_gpus", "gauge", "GPUs a Docker host reports.", gpus...)
+	if reps, err := a.cl.Replicas(r.Context()); err == nil {
+		var rl []store.Labeled
+		for _, x := range reps {
+			rl = append(rl, store.Labeled{Labels: map[string]string{"replica": x.ID, "hostname": x.Hostname,
+				"version": x.Version}, Value: b(x.Leader)})
+		}
+		p.metric("webtopui_replica_leader", "gauge", "Manager replicas seen recently; 1 for the leader.", rl...)
+	}
+	p.single("webtopui_replica_is_leader", "gauge", "1 when this manager replica is the leader.", b(a.cl.IsLeader()))
 }

@@ -36,6 +36,53 @@ path; the compose file pins a major version for that reason.
 
 ## Version notes
 
+### 0.6.0
+
+0.6 is the scale-out release (roadmap Phase 4, v0.5–0.6); the previous
+release is 0.4.0. Migration `00005_scale_out` runs on start and needs no
+action. It adds the cluster tables (CA, zones, hosts, join tokens,
+replicas, staging, roaming profiles, storage, autoscaling) and creates the
+zone `Default`. Existing sessions are placed on the host `local`.
+
+- **A single host keeps working as before.** The manager registers its own
+  Docker daemon as the host `local` in the zone `Default`, named after the
+  manager's host name (`WEBTOPUI_LOCAL_HOST_NAME` to choose another). Every
+  launch goes there until you add hosts. Running sessions keep running.
+- **New listener for agents on port 8444** (`WEBTOPUI_CLUSTER_LISTEN`,
+  mutual TLS). The compose file publishes it on `127.0.0.1` only; open it
+  (`WEBTOPUI_AGENT_BIND`) when you add hosts. Set
+  `WEBTOPUI_CLUSTER_LISTEN=` (empty) to turn agents off. A cluster CA is
+  created in the database on first start, sealed with the secret key.
+- **The secret key now also seals the cluster CA.** A manager started with
+  another `WEBTOPUI_SECRET_KEY` (or without the old `secret.key`) refuses
+  to start. Every replica must have the same key.
+- **Persistent profiles stay where they are.** Existing profile volumes are
+  adopted as profiles of the host `local` on their next launch. Workspaces
+  keep `profile_storage: host`; switch a workspace to `s3` to make its
+  profiles roam (each user stays on `local` until their first upload).
+- **Built-in roles**: *Auditor* and *Session operator* gain `hosts.view`.
+  New permissions `hosts.manage` and `storage.manage` go to no role but the
+  admin role; add them to custom roles as needed.
+- **New policy keys** with defaults that change nothing: `zone`,
+  `zone_restrict`, `zone_user_choice`, `storage_mappings` (on, but no
+  mappings exist yet), `storage_user_mappings`,
+  `storage_max_user_mappings`, `storage_read_only`.
+- **API changes**:
+  - launches answer `503 no_host`, with each host's reason, when no host
+    can take the session, and also when no Docker host is reachable;
+  - `POST /sessions/{id}/connect` answers `503 host_offline` when the
+    session's host is unreachable;
+  - session objects read by admins carry `host_id` and `zone_id`;
+    workspaces have `host_labels` and `profile_storage`;
+  - `POST /sessions` accepts `zone_id` when the policy allows it.
+- **Metrics**: `webtopui_host_*` and `webtopui_replica_*` are new;
+  `webtopui_sessions` has the states `staging` and `staged`.
+- **Connect links are stored in the database** (hashed, one minute, single
+  use) instead of the manager's memory, so they work on any replica.
+- **Agents and replicas run the same version.** The tunnel API is not
+  versioned: upgrade agents (recreate their containers with the new image)
+  together with the managers. Running sessions are not affected.
+
 ### 0.4.0
 
 Migration `00004_security` runs on start and needs no action. It adds the

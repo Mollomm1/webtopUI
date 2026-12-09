@@ -1,6 +1,7 @@
-import { errorMessage } from '@/api/errors';
+import { errorMessage, isApiError } from '@/api/errors';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { NoHostRejections } from './NoHostRejections';
 
 /** Inline error box for a failed query or mutation. Renders nothing without an error. */
 export function ErrorAlert({
@@ -22,6 +23,7 @@ export function ErrorAlert({
       {title && <AlertTitle>{title}</AlertTitle>}
       <AlertDescription className="text-foreground/90">
         {errorMessage(error)}
+        {isApiError(error) && <NoHostRejections rejections={error.rejections} />}
         {onRetry && (
           <div className="mt-2">
             <Button size="sm" variant="outline" onClick={onRetry}>

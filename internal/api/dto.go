@@ -118,6 +118,8 @@ type catalogItemJSON struct {
 	Recording     bool                `json:"recording"`
 	EgressChoices []egressChoiceJSON  `json:"egress_gateways"`
 	EgressDefault *string             `json:"egress_default"`
+	// ZoneChoice: the user may pick a zone at launch (GET /zones lists them).
+	ZoneChoice bool `json:"zone_choice"`
 }
 
 type egressChoiceJSON struct {
@@ -166,6 +168,9 @@ type sessionJSON struct {
 	EgressGateway     *string           `json:"egress_gateway"`
 	Runtime           string            `json:"runtime"`
 	Screenshot        bool              `json:"screenshot"`
+	// HostID and ZoneID: where the session runs (admins only).
+	HostID *string `json:"host_id,omitempty"`
+	ZoneID *string `json:"zone_id,omitempty"`
 }
 
 // toSessionJSON renders s for a caller with access (owner, controller,
@@ -207,6 +212,10 @@ func (a *API) toSessionJSON(ctx context.Context, s *store.Session, access string
 	j.Runtime = s.Runtime
 	j.Screenshot = sessions.CanScreenshot(s)
 	j.CanShare = access == accessOwner && j.Sharing != policy.SharingOff && s.Running()
+	if access == accessAdmin {
+		h := s.HostID
+		j.HostID, j.ZoneID = &h, s.ZoneID
+	}
 	if access == accessOwner || access == accessAdmin {
 		if s.LaunchValues != nil {
 			j.LaunchValues = s.LaunchValues

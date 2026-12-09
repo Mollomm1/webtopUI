@@ -145,7 +145,11 @@ func (m *Manager) runCommit(jobID string, s *store.Session, req CommitRequest) {
 }
 
 func (m *Manager) commit(ctx context.Context, jobID string, s *store.Session, req CommitRequest, step func(string)) error {
-	dc := m.rt.Docker()
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return err
+	}
+	dc := drv.Docker()
 	cid := deref(s.ContainerID)
 	src, err := dc.ImageInspect(ctx, s.Image)
 	if err != nil {
@@ -294,7 +298,11 @@ func (m *Manager) workspaceFromCommit(ctx context.Context, s *store.Session, req
 	if err != nil {
 		return "", err
 	}
-	digest, err := m.rt.LocalDigest(ctx, image)
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return ws.ID, err
+	}
+	digest, err := drv.LocalDigest(ctx, image)
 	if err != nil {
 		return ws.ID, err
 	}

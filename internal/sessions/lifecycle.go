@@ -71,17 +71,42 @@ func (m *Manager) cleanup(id string) {
 	if err != nil {
 		return
 	}
-	cid, nid := deref(s.ContainerID), deref(s.NetworkID)
-	if cid == "" {
-		// The launch may have created the container before recording it.
-		cid = m.rt.ContainerName(id)
+	drv, err := m.sdriver(s)
+	if err != nil {
+		if s.HostID != "" && m.hostGone(ctx, s.HostID) {
+			// The host was deleted: nothing is left to remove.
+			drv = nil
+		} else {
+			m.log.Warn("cleanup waits for the session's host", "session", id, "host", s.HostID, "err", err)
+			return
+		}
 	}
-	m.stopRecording(ctx, s, "terminated")
+	cid, nid := deref(s.ContainerID), deref(s.NetworkID)
+	if cid == "" && drv != nil {
+		// The launch may have created the container before recording it.
+		cid = drv.ContainerName(id)
+	}
+	if drv != nil {
+		m.stopRecording(ctx, s, "terminated")
+	}
 	m.unregisterEgress(id)
 	m.forgetThumbnail(id)
-	if err := m.rt.Remove(ctx, cid, nid); err != nil {
-		m.log.Warn("cleanup failed; will retry", "session", id, "err", err)
-		return
+	if drv != nil {
+		if err := m.detachStorage(ctx, drv, s, true); err != nil {
+			m.log.Warn("storage teardown; will retry", "session", id, "err", err)
+			return
+		}
+		if err := m.saveProfile(ctx, drv, s); err != nil {
+			// The volume stays on the host, and the profile's error status
+			// pins the user's next launch there. Retrying would hold the
+			// profile (and the user's next launch) until S3 is fixed.
+			m.log.Warn("profile upload failed; the host keeps the profile", "session", id, "err", err)
+			m.event(id, "profile.sync_failed", System, map[string]any{"error": err.Error()})
+		}
+		if err := drv.Remove(ctx, cid, nid); err != nil {
+			m.log.Warn("cleanup failed; will retry", "session", id, "err", err)
+			return
+		}
 	}
 	m.Tracker.Forget(id)
 	if err := m.st.MarkTerminated(ctx, id, "deleted"); err != nil {
@@ -144,15 +169,32 @@ func (m *Manager) Stop(ctx context.Context, id string, a Actor, reason string) (
 func (m *Manager) doStop(id, containerID string, paused bool) {
 	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
 	defer cancel()
+	s, err := m.st.GetSession(ctx, id)
+	if err != nil {
+		return
+	}
+	drv, err := m.sdriver(s)
+	if err != nil {
+		m.log.Warn("stop session: host unreachable", "session", id, "err", err)
+		msg := "stop failed: " + err.Error()
+		_, _ = m.st.SetState(ctx, id, store.StateError, &msg, store.StateStopping)
+		return
+	}
 	if paused {
-		_ = m.rt.Unpause(ctx, containerID)
+		_ = drv.Unpause(ctx, containerID)
 	}
-	if s, err := m.st.GetSession(ctx, id); err == nil {
-		m.stopRecording(ctx, s, "stopped")
-	}
+	m.stopRecording(ctx, s, "stopped")
 	m.unregisterEgress(id)
 	m.forgetThumbnail(id)
-	if err := m.rt.Stop(ctx, containerID); err != nil && !docker.IsNotFound(err) {
+	err = drv.Stop(ctx, containerID)
+	if err == nil || docker.IsNotFound(err) {
+		_ = m.detachStorage(ctx, drv, s, false)
+		if perr := m.saveProfile(ctx, drv, s); perr != nil {
+			m.log.Warn("profile upload after stop", "session", id, "err", perr)
+			m.event(id, "profile.sync_failed", System, map[string]any{"error": perr.Error()})
+		}
+	}
+	if err != nil && !docker.IsNotFound(err) {
 		m.log.Warn("stop session", "session", id, "err", err)
 		msg := "stop failed: " + err.Error()
 		_, _ = m.st.SetState(ctx, id, store.StateError, &msg, store.StateStopping)
@@ -208,15 +250,22 @@ func (m *Manager) doStart(id string) {
 	if err != nil {
 		return
 	}
-	if err := m.rt.EnsureJoined(ctx, deref(s.NetworkID)); err != nil {
+	drv, err := m.sdriver(s)
+	if err != nil {
+		fail("host", err)
+		return
+	}
+	if err := drv.EnsureJoined(ctx, deref(s.NetworkID)); err != nil {
 		fail("network", err)
 		return
 	}
-	ip, err := m.rt.Start(ctx, deref(s.ContainerID), deref(s.NetworkID))
+	ip, err := drv.Start(ctx, deref(s.ContainerID), deref(s.NetworkID))
 	if err != nil {
 		fail("start", err)
 		return
 	}
+	// Storage sidecars start after the session (mount propagation).
+	m.attachStorage(ctx, drv, s)
 	_ = m.st.SetSessionContainer(ctx, id, nil, nil, &ip)
 	s.ContainerIP = &ip
 	m.registerEgress(s)
@@ -225,7 +274,7 @@ func (m *Manager) doStart(id string) {
 		fail("credentials", err)
 		return
 	}
-	if err := m.waitReady(ctx, s, deref(s.ContainerID), ip, string(pw)); err != nil {
+	if err := m.waitReady(ctx, drv, s, deref(s.ContainerID), ip, string(pw)); err != nil {
 		fail("ready", err)
 		return
 	}
@@ -236,7 +285,7 @@ func (m *Manager) doStart(id string) {
 	if s.Recording {
 		if err := m.startRecording(ctx, s); err != nil {
 			// Fail closed: a recorded session does not run unrecorded.
-			_ = m.rt.Stop(ctx, deref(s.ContainerID))
+			_ = drv.Stop(ctx, deref(s.ContainerID))
 			m.unregisterEgress(id)
 			fail("recording", err)
 			return
@@ -259,17 +308,21 @@ func (m *Manager) Pause(ctx context.Context, id string, a Actor, reason string) 
 		return nil, ErrWrongState
 	}
 	defer m.release(id)
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return nil, err
+	}
 	m.streams.DisconnectSession(id)
 	m.stopRecording(ctx, s, "paused")
 	m.forgetThumbnail(id)
-	if err := m.rt.Pause(ctx, deref(s.ContainerID)); err != nil {
+	if err := drv.Pause(ctx, deref(s.ContainerID)); err != nil {
 		if s.Recording {
 			_ = m.startRecording(context.WithoutCancel(ctx), s)
 		}
 		return nil, err
 	}
 	if ok, err := m.st.SetPaused(ctx, id, true); err != nil || !ok {
-		_ = m.rt.Unpause(context.WithoutCancel(ctx), deref(s.ContainerID))
+		_ = drv.Unpause(context.WithoutCancel(ctx), deref(s.ContainerID))
 		if err == nil {
 			err = ErrWrongState
 		}
@@ -296,13 +349,17 @@ func (m *Manager) Resume(ctx context.Context, id string, a Actor) (*store.Sessio
 		return nil, ErrWrongState
 	}
 	defer m.release(id)
-	if err := m.rt.Unpause(ctx, deref(s.ContainerID)); err != nil {
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return nil, err
+	}
+	if err := drv.Unpause(ctx, deref(s.ContainerID)); err != nil {
 		return nil, err
 	}
 	if s.Recording {
 		if err := m.startRecording(ctx, s); err != nil {
 			// Fail closed: stay paused rather than run unrecorded.
-			_ = m.rt.Pause(context.WithoutCancel(ctx), deref(s.ContainerID))
+			_ = drv.Pause(context.WithoutCancel(ctx), deref(s.ContainerID))
 			return nil, err
 		}
 	}
@@ -323,7 +380,11 @@ func (m *Manager) Exec(ctx context.Context, s *store.Session, command, user stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := m.rt.Exec(ctx, deref(s.ContainerID), command, user, nil, 64<<10)
+	drv, err := m.sdriver(s)
+	if err != nil {
+		return nil, err
+	}
+	res, err := drv.Exec(ctx, deref(s.ContainerID), command, user, nil, 64<<10)
 	data := map[string]any{"command": command, "user": user}
 	if err != nil {
 		data["error"] = err.Error()

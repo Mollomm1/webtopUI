@@ -36,6 +36,7 @@ LABEL org.opencontainers.image.title="webtopUI" \
 COPY --from=build /out/webtopui /usr/local/bin/webtopui
 ENV WEBTOPUI_DATA_DIR=/data
 VOLUME /data
-EXPOSE 8080
+# 8080: dashboard, API and gateway; 8444: host agents (mutual TLS).
+EXPOSE 8080 8444
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD ["/usr/local/bin/webtopui", "-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/webtopui"]

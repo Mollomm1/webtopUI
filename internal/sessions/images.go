@@ -53,7 +53,15 @@ func (m *Manager) pull(ctx context.Context, workspaceID, image string) {
 	log := m.log.With("workspace", workspaceID, "image", image)
 	log.Info("pulling image")
 	start := time.Now()
-	digest, err := m.rt.Pull(ctx, image, time.Second, func(p runtime.Progress) {
+	// The pull pins the digest; the image pre-puller copies it to the other
+	// hosts of each zone (or the first launch on a host pulls it).
+	drv, err := m.anyDriver()
+	if err != nil {
+		msg := err.Error()
+		_ = m.st.SetImageStatus(context.WithoutCancel(ctx), workspaceID, "error", &msg, nil)
+		return
+	}
+	digest, err := drv.Pull(ctx, image, time.Second, func(p runtime.Progress) {
 		_ = m.st.SetImageStatus(ctx, workspaceID, "pulling", nil,
 			&store.PullProgress{CurrentBytes: p.CurrentBytes, TotalBytes: p.TotalBytes, Status: p.Status})
 	})
@@ -61,7 +69,7 @@ func (m *Manager) pull(ctx context.Context, workspaceID, image string) {
 	defer cancel()
 	if err != nil {
 		// A locally built image that is not in any registry is still usable.
-		if d, lerr := m.rt.LocalDigest(bg, image); lerr == nil {
+		if d, lerr := drv.LocalDigest(bg, image); lerr == nil {
 			log.Warn("pull failed; using the local image", "err", err)
 			if perr := m.st.SetImagePinned(bg, workspaceID, image, d); perr == nil {
 				msg := fmt.Sprintf("pull failed, using the local image: %v", err)
@@ -78,7 +86,11 @@ func (m *Manager) pull(ctx context.Context, workspaceID, image string) {
 		log.Warn("pin digest", "err", err)
 		return
 	}
-	log.Info("image ready", "digest", digest, "took", time.Since(start).Round(time.Second))
+	log.Info("image ready", "digest", digest, "host", drv.HostID(), "took", time.Since(start).Round(time.Second))
+	if m.cl != nil {
+		m.cl.InvalidateImages(drv.HostID())
+		m.cl.PrepullNow()
+	}
 }
 
 // CheckUpdate refreshes the registry digest of a workspace's tag.
@@ -87,7 +99,11 @@ func (m *Manager) CheckUpdate(ctx context.Context, workspaceID string) (*store.W
 	if err != nil {
 		return nil, err
 	}
-	d, err := m.rt.RemoteDigest(ctx, ws.Image)
+	drv, err := m.anyDriver()
+	if err != nil {
+		return nil, err
+	}
+	d, err := drv.RemoteDigest(ctx, ws.Image)
 	if err != nil {
 		return nil, err
 	}

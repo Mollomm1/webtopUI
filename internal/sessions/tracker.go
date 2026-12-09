@@ -8,11 +8,17 @@ import (
 // Tracker counts open stream connections per session, remembers HTTP
 // activity between flushes (PLAN §6.3 activity tracking), and the time of
 // the last user input seen on a session's streams (idle disconnect, S6).
+//
+// With several manager replicas, each tracks the streams it proxies and
+// publishes them (stream_presence); SetRemote adds the other replicas'
+// streams, so the reaper and idle disconnect on the leader see them all.
 type Tracker struct {
-	mu        sync.Mutex
-	conns     map[string]int
-	touched   map[string]struct{}
-	lastInput map[string]time.Time
+	mu          sync.Mutex
+	conns       map[string]int
+	touched     map[string]struct{}
+	lastInput   map[string]time.Time
+	remote      map[string]int
+	remoteInput map[string]time.Time
 }
 
 func NewTracker() *Tracker {
@@ -39,7 +45,33 @@ func (t *Tracker) Input(id string) {
 func (t *Tracker) LastInput(id string) time.Time {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.lastInput[id]
+	l := t.lastInput[id]
+	if r := t.remoteInput[id]; r.After(l) {
+		return r
+	}
+	return l
+}
+
+// SetRemote replaces the streams other replicas reported.
+func (t *Tracker) SetRemote(conns map[string]int, inputs map[string]time.Time) {
+	t.mu.Lock()
+	t.remote, t.remoteInput = conns, inputs
+	t.mu.Unlock()
+}
+
+// Local returns the open streams and last inputs of this replica.
+func (t *Tracker) Local() (map[string]int, map[string]time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	conns := make(map[string]int, len(t.conns))
+	inputs := make(map[string]time.Time, len(t.conns))
+	for id, n := range t.conns {
+		conns[id] = n
+		if li, ok := t.lastInput[id]; ok {
+			inputs[id] = li
+		}
+	}
+	return conns, inputs
 }
 
 // Close records a closed WebSocket connection.
@@ -61,11 +93,11 @@ func (t *Tracker) Touch(id string) {
 	t.mu.Unlock()
 }
 
-// Count is the number of open connections of a session.
+// Count is the number of open connections of a session (all replicas).
 func (t *Tracker) Count(id string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.conns[id]
+	return t.conns[id] + t.remote[id]
 }
 
 // Drain returns every session with an open connection or activity since the

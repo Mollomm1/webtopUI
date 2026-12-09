@@ -123,6 +123,8 @@ export interface LaunchExtras {
   network?: string;
   persistent_profile?: boolean;
   egress_gateway_id?: string;
+  /** One of GET /zones; left out: the scheduler picks. */
+  zone_id?: string;
 }
 
 export function launchRequest(workspaceId: string, extras: LaunchExtras = {}): CreateSessionRequest {

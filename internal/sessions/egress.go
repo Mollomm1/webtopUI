@@ -7,6 +7,7 @@ import (
 	"net/netip"
 
 	"webtopui/internal/egress"
+	"webtopui/internal/runtime"
 	"webtopui/internal/store"
 )
 
@@ -18,9 +19,9 @@ func egressControlled(s *store.Session) bool {
 
 // checkEgressNetworks refuses extra Docker networks that would give a
 // controlled session a route around the proxy (fail closed).
-func (m *Manager) checkEgressNetworks(ctx context.Context, networks []string) error {
+func (m *Manager) checkEgressNetworks(ctx context.Context, drv *runtime.Driver, networks []string) error {
 	for _, n := range networks {
-		info, err := m.rt.Docker().NetworkInspect(ctx, n)
+		info, err := drv.Docker().NetworkInspect(ctx, n)
 		if err != nil {
 			return fmt.Errorf("network %s: %w", n, err)
 		}
@@ -32,11 +33,12 @@ func (m *Manager) checkEgressNetworks(ctx context.Context, networks []string) er
 }
 
 // egressPlan asks the egress proxy what the container needs.
-func (m *Manager) egressPlan(ctx context.Context, s *store.Session, netID string) (*egress.Plan, error) {
+func (m *Manager) egressPlan(ctx context.Context, drv *runtime.Driver, s *store.Session, netID string) (*egress.Plan, error) {
 	if m.egress == nil {
 		return nil, errors.New("web filtering and egress gateways are not available on this server")
 	}
-	host, err := m.rt.ManagerAddr(ctx, netID)
+	// On an agent's host, the agent relays the proxy and DNS ports.
+	host, err := drv.ManagerAddr(ctx, netID)
 	if err != nil {
 		return nil, fmt.Errorf("manager address on the session network: %w", err)
 	}
@@ -53,8 +55,43 @@ func (m *Manager) registerEgress(s *store.Session) {
 	if err != nil {
 		return
 	}
-	m.egress.Register(egress.Registration{SessionID: s.ID, UserID: s.UserID, Username: s.Username, Addr: addr,
-		FilterID: deref(s.WebFilterID), GatewayID: deref(s.EgressGatewayID)})
+	m.egress.Register(egressRegistration(s, addr))
+}
+
+func egressRegistration(s *store.Session, addr netip.Addr) egress.Registration {
+	return egress.Registration{SessionID: s.ID, UserID: s.UserID, Username: s.Username, HostID: s.HostID,
+		Addr: addr, FilterID: deref(s.WebFilterID), GatewayID: deref(s.EgressGatewayID)}
+}
+
+// EgressSession finds the controlled session at an address of a host (for
+// sessions another replica launched); nil when there is none.
+func (m *Manager) EgressSession(ctx context.Context, hostID string, addr netip.Addr) (*egress.Registration, error) {
+	s, err := m.st.SessionByHostAddr(ctx, hostID, addr.String())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil || !egressControlled(s) {
+		return nil, err
+	}
+	r := egressRegistration(s, addr)
+	return &r, nil
+}
+
+// registerEgressHost registers the controlled sessions of a host.
+func (m *Manager) registerEgressHost(ctx context.Context, hostID string) {
+	if m.egress == nil {
+		return
+	}
+	ss, err := m.st.HostSessions(ctx, hostID)
+	if err != nil {
+		return
+	}
+	for _, s := range ss {
+		if s.State == store.StateStarting || s.State == store.StateReady || s.State == store.StatePaused ||
+			s.State == store.StateStaged {
+			m.registerEgress(s)
+		}
+	}
 }
 
 // unregisterEgress forgets a session in the proxy.
@@ -69,7 +106,7 @@ func (m *Manager) registerEgressAll(ctx context.Context) {
 	if m.egress == nil {
 		return
 	}
-	live, err := m.st.SessionsInStates(ctx, store.StateStarting, store.StateReady, store.StatePaused)
+	live, err := m.st.SessionsInStates(ctx, store.StateStarting, store.StateReady, store.StatePaused, store.StateStaged)
 	if err != nil {
 		m.log.Warn("egress: list sessions", "err", err)
 		return

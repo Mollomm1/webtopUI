@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { BookOpenText, ChevronDown, HardDrive, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
+import { BookOpenText, ChevronDown, Cloud, HardDrive, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
@@ -58,6 +58,9 @@ export function UserMenu() {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void navigate({ to: '/account/profiles' })} data-testid="menu-profiles">
           <HardDrive /> Profiles
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void navigate({ to: '/account/storage' })} data-testid="menu-storage">
+          <Cloud /> Storage
         </DropdownMenuItem>
         {isLocal && (
           <DropdownMenuItem onSelect={() => setChanging(true)} data-testid="change-password">
